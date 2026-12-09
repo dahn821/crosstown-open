@@ -1,7 +1,7 @@
 import {FeedStore,lineFeeds,subwayFeeds} from './feeds.mjs';
 import {createPlaceSearch} from './places.mjs';
 import {route,configureRoutingData,validateRequest} from './otp.mjs';
-import {createTransitousSearch} from './transitous.mjs';
+import {communityRoutingURL,createTransitousSearch} from './transitous.mjs';
 import {vehicleQuery,vehicleResponse} from './vehicles.mjs';
 import {busLineStops} from './bus-trip-shapes.mjs';
 import {vehicleTrip,vehicleTripQuery} from './vehicle-trip.mjs';
@@ -10,6 +10,7 @@ import {bikeStationSnapshot} from './citi-bike.mjs';
 import {nearbySubwayBoard,stationRadius} from './subway-stations.mjs';
 import {stationEntranceIndex} from './station-guidance.mjs';
 import {nearbyBusBoard,busStopRadius} from './bus-stops.mjs';
+import {createBusCorridorCatalog,busCorridor,busCorridorQuery} from './bus-corridors.mjs';
 
 const meters=(a,b)=>Math.hypot((a.latitude-b.latitude)*111200,(a.longitude-b.longitude)*84200);
 const withinNYC=point=>Number.isFinite(point.latitude)&&Number.isFinite(point.longitude)&&point.latitude>=40.48&&point.latitude<=40.94&&point.longitude>=-74.27&&point.longitude<=-73.67;
@@ -38,10 +39,13 @@ function streamPlan(request,run){
  return new Response(body,{headers:{...privateHeaders,'Content-Type':planStreamType}});
 }
 
-export function createCommunityAPI({lookup,restaurants,busKey='',subwayShapeData,stationEntranceData,beforeRequest=async()=>{},fetcher=fetch,contact='https://github.com/dahn821/crosstown-open'}={}){
+export function createCommunityAPI({lookup,restaurants,busKey='',subwayShapeData,stationEntranceData,busCorridorData,beforeRequest=async()=>{},fetcher=fetch,contact='https://github.com/dahn821/crosstown-open',routingURL=communityRoutingURL,resident=false}={}){
+ const dedicated=new URL(routingURL).href!==communityRoutingURL;
+ const routerInfo={engine:dedicated?'MOTIS 2 / dedicated NYC':'MOTIS 2 / Transitous',mode:dedicated?'resident':'community'};
  configureRoutingData({stations:lookup.stationStructures,index:lookup.index});
  const store=new FeedStore({tripIndex:lookup.index,stationStructures:lookup.stationStructures,busStops:lookup.busStops,subwayShapeData,busKey,fetcher}),cache=new Map();
  if(stationEntranceData)store.stationEntrances=stationEntranceIndex(stationEntranceData);
+ if(busCorridorData)store.busCorridors=createBusCorridorCatalog(busCorridorData);
  const subwayRoutes=Object.entries(lookup.index.routes||{}).map(([shortName,route])=>({shortName,color:route.route_color}));
  const transitStops=[...Object.entries(lookup.index.stops).map(([id,stop])=>({gtfsId:'nyct:'+id,name:stop.name,lat:stop.latitude,lon:stop.longitude,vehicleMode:'SUBWAY',routes:subwayRoutes})),...lookup.busStops.map(stop=>({...stop,vehicleMode:'BUS',routes:[]}))];
  const landmarks=[{id:'penn',name:'Penn Station',neighborhood:'Midtown West',coordinate:{latitude:40.7505,longitude:-73.9934},selectable:true},{id:'ues',name:'96 St & Lexington Ave',neighborhood:'Upper East Side',coordinate:{latitude:40.785,longitude:-73.9518},selectable:true}];
@@ -80,6 +84,7 @@ export function createCommunityAPI({lookup,restaurants,busKey='',subwayShapeData
    pausedUntil=Math.max(pausedUntil,now+(Number.isFinite(delay)?Math.max(1000,delay):30000));
  }
  async function feeds(names=loaders.keys(),timeout=4500,minInterval=25000){
+   names=[...names];
    const updates=[];
    for(const name of names){
      let job=activeFeeds.get(name);
@@ -90,8 +95,14 @@ export function createCommunityAPI({lookup,restaurants,busKey='',subwayShapeData
      if(job)updates.push(job);
    }
    if(!updates.length)return;
+   const updated=Promise.allSettled(updates);
+   // A resident process finishes refreshes in the background. A search may
+   // use the existing reports while they are still within the freshness limit.
+   // Serverless requests keep awaiting updates because execution can freeze
+   // after the response is sent.
+   if(resident&&names.every(name=>name==='bikes'?!store.status().bikes.stale:!store.freshness(name).stale))return;
    let timer;
-   await Promise.race([Promise.allSettled(updates),new Promise(resolve=>{
+   await Promise.race([updated,new Promise(resolve=>{
      timer=setTimeout(resolve,timeout);timer.unref?.();
    })]).finally(()=>clearTimeout(timer));
  }
@@ -100,6 +111,11 @@ export function createCommunityAPI({lookup,restaurants,busKey='',subwayShapeData
    const url=new URL(request.url),pathname=url.pathname.replace(/^\/\.netlify\/functions\/api(?=\/)/,'/api');
    if(pathname==='/api/ready')return json({ready:true});
    if(pathname==='/api/places'&&request.method==='GET')return json(await places(url.searchParams.get('q'),{directoryOnly:url.searchParams.get('directory')==='1'}));
+   if(pathname==='/api/bus-corridor'&&request.method==='GET'){
+     const query=busCorridorQuery(url.searchParams);
+     await feeds(['bus']);
+     return json(busCorridor(store,query));
+   }
    if((pathname==='/api/ride'||pathname==='/api/vehicle-trip')&&request.method==='GET'){
      const tracking=pathname==='/api/vehicle-trip';
      const query=(tracking?vehicleTripQuery:rideQuery)(url.searchParams);
@@ -109,7 +125,7 @@ export function createCommunityAPI({lookup,restaurants,busKey='',subwayShapeData
    if(pathname==='/api/health'&&request.method==='GET'){
      if(url.searchParams.get('feeds')==='plan')await feeds([...subwayFeeds,'bus','bikes']);
      else if(url.searchParams.get('feeds')!=='0')await feeds();
-     return json({service:'Crosstown',version:'0.3.0',router:{ready:true,message:'Community street routing with current MTA and Citi Bike checks.',engine:'MOTIS 2 / Transitous',mode:'community'},feeds:store.status(),coverage:'New York City, five boroughs',localSetupAvailable:false,community:{requestLimit:600,windowHours:24,source:'https://transitous.org/sources/'}});
+     return json({service:'Crosstown',version:'0.3.0',router:{ready:true,message:'Street routing with current MTA and Citi Bike checks.',...routerInfo},feeds:store.status(),coverage:'New York City, five boroughs',localSetupAvailable:false,community:dedicated?undefined:{requestLimit:600,windowHours:24,source:'https://transitous.org/sources/'}});
    }
    if(pathname==='/api/plan'&&request.method==='POST'){
      const text=await request.text();if(text.length>20000)return json({error:'Request too large.'},413);
@@ -125,11 +141,19 @@ export function createCommunityAPI({lookup,restaurants,busKey='',subwayShapeData
            bus:preferences.modes.includes('bus')&&busKey&&preferences.bikeSource!=='ownBike'?feeds(['bus'],6000):undefined,
            bike:preferences.modes.includes('bike')&&preferences.maxBikingMinutes>0&&preferences.bikeSource==='citiBike'?feeds(['bikes'],6000):undefined
          };
-         const adapter=createTransitousSearch(store,{fetcher,cache,contact,leaveNow:!input.departureTime&&!input.arrivalTime,runRequest:runProviderRequest,onRateLimit:pauseProvider,deadline});
+         const started=performance.now();
+         const adapter=createTransitousSearch(store,{fetcher,cache,contact,leaveNow:!input.departureTime&&!input.arrivalTime,runRequest:runProviderRequest,onRateLimit:pauseProvider,deadline,routingURL});
          const result=await route(input,store,{searcher:adapter.search,feedsReady,onPreview,onProgress,bikeCandidateLimit:1,rentalTransitFamilies:false,egressBikeConnections:true,lowAssistPickupLimit:2});
-         result.router={engine:'MOTIS 2 / Transitous',mode:'community'};
+         if(adapter.metrics.failedRequests){
+           result.partialSearch=true;
+           result.warnings=[...new Set([...result.warnings,'One or more routing requests could not finish.'])];
+           if(!result.searchIssues.length)result.searchIssues=['provider-unavailable'];
+         }
+         result.router=routerInfo;
+         result.routingStats={elapsedMs:Math.round(performance.now()-started),providerRequests:adapter.metrics.requests,providerFailures:adapter.metrics.failedRequests,cacheHits:adapter.metrics.cacheHits,
+           providerMs:Math.round(adapter.metrics.providerMilliseconds),longestProviderMs:Math.round(adapter.metrics.maxProviderMilliseconds),queueMs:Math.round(adapter.metrics.queueMilliseconds)};
          result.searchBounds={...result.searchBounds,windowMinutes:15,extraBikeConnections:2,bikeDockPairsPerAccess:1};
-         result.notice='Routes use Transitous street and schedule data, checked against current MTA predictions and Citi Bike reports. Times are estimates and availability can change.';
+         result.notice=`Routes use ${dedicated?'the dedicated NYC router':'Transitous'} street and schedule data, checked against current MTA predictions and Citi Bike reports. Times are estimates and availability can change.`;
          return result;
        }finally{activePlans--;}
      };

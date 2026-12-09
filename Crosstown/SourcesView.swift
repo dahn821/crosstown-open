@@ -121,6 +121,8 @@ struct TransitBoard: View {
     @State private var refreshMap = 0
     @State private var choosingLine = false
     @State private var lineQuery = ""
+    @State private var showingBusCorridor = false
+    @State private var pendingBusCorridor = false
 
     private var near: Coordinate { focus?.coordinate ?? center ?? model.origin?.coordinate ?? Coordinate(40.7505, -73.9934) }
     private var arrivals: [TransitDeparture] {
@@ -230,7 +232,9 @@ struct TransitBoard: View {
                 do { try await Task.sleep(for: .seconds(30)) } catch { return }
             }
         }
-        .sheet(isPresented: $choosingLine) {
+        .sheet(isPresented: $choosingLine, onDismiss: {
+            if pendingBusCorridor { pendingBusCorridor = false; showingBusCorridor = true }
+        }) {
             NavigationStack {
                 List {
                     lineChoice("")
@@ -241,6 +245,9 @@ struct TransitBoard: View {
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { choosingLine = false } } }
             }.presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showingBusCorridor) {
+            BusCorridorView(apiBaseURLString: model.apiBaseURLString, line: selectedLine, near: near)
         }
     }
     private func lineChoice(_ line: String) -> some View {
@@ -257,9 +264,13 @@ struct TransitBoard: View {
             .accessibilityAddTraits(selectedLine == line ? [.isSelected] : [])
     }
     private func chooseLine(_ line: String) {
-        guard selectedLine != line else { return }
-        board = nil; focus = nil; selectedStop = nil; observedTrains = [:]; error = nil
-        selectedLine = line
+        if selectedLine != line {
+            board = nil; focus = nil; selectedStop = nil; observedTrains = [:]; error = nil
+            selectedLine = line
+        }
+        if mode == .bus && !line.isEmpty {
+            if choosingLine { pendingBusCorridor = true } else { showingBusCorridor = true }
+        }
     }
     private func departureSection(board: TransitDepartures) -> some View {
         return VStack(alignment: .leading, spacing: 12) {
@@ -435,6 +446,97 @@ private func transitClock(_ value: String) -> String {
     guard let date = transitDate(value) else { return "—" }
     let formatter = DateFormatter(); formatter.timeZone = TimeZone(identifier: "America/New_York"); formatter.dateFormat = "h:mm:ss a"
     return formatter.string(from: date)
+}
+
+struct BusCorridorView: View {
+    let apiBaseURLString: String
+    let line: String
+    var fromStop: String? = nil
+    var toStop: String? = nil
+    let near: Coordinate
+    var returnToTrip = false
+    @State private var corridor: BusCorridor?
+    @State private var filter = ""
+    @State private var error: String?
+    @Environment(\.dismiss) private var dismiss
+    private var shown: [BusCorridorLine] { corridor?.lines.filter { filter.isEmpty || $0.line == filter } ?? [] }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                JourneyMap(route: nil,
+                           origin: corridor?.from?.place ?? Place(id: "bus-corridor-center", name: "Map center", neighborhood: "New York City", coordinate: near),
+                           destination: corridor?.to?.place, apiBaseURLString: corridor == nil ? nil : apiBaseURLString,
+                           liveMode: .bus, selectedLine: line, busCorridor: corridor, busLineFilter: filter)
+                    .frame(minHeight: 230, maxHeight: .infinity)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Buses on this stretch").font(.headline)
+                    if let corridor {
+                        if let from = corridor.from, let to = corridor.to {
+                            Text(from.name + " → " + to.name).font(.caption).foregroundStyle(Theme.secondary).lineLimit(2)
+                        }
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 7) {
+                                filterButton("All \(corridor.lines.count)", value: "")
+                                ForEach(corridor.lines) { item in filterButton(item.line, value: item.line) }
+                            }
+                        }
+                    } else if error == nil { ProgressView("Finding shared routes…") }
+                    if let error { Text(error).font(.caption).foregroundStyle(Theme.secondary) }
+                }.padding(.horizontal, 17).padding(.vertical, 10)
+                ScrollView {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(shown) { item in
+                                HStack(alignment: .top, spacing: 9) {
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        Text(item.line).font(.subheadline.bold()).foregroundStyle(.white)
+                                            .padding(.horizontal, 8).padding(.vertical, 4).background(Theme.blue, in: .rect(cornerRadius: 6))
+                                        Text(item.headsign).font(.caption2).foregroundStyle(Theme.secondary)
+                                        Text((item.sameBoardingStop ? "Board at " : "Different stop · ") + item.boardingStop.name).font(.caption)
+                                        if !item.sameAlightingStop { Text("Get off at " + item.alightingStop.name).font(.caption) }
+                                    }
+                                    Spacer(minLength: 4)
+                                    if corridor?.feedStatus.bus.stale == false && !item.departures.isEmpty {
+                                        HStack(spacing: 5) {
+                                            ForEach(item.departures.prefix(3)) { departure in
+                                                Text(departure.countdown(now: context.date) ?? "—").font(.caption.monospacedDigit())
+                                                    .padding(6).background(Theme.canvas, in: Capsule())
+                                            }
+                                        }
+                                    } else { Text("No live arrival").font(.caption).foregroundStyle(Theme.secondary) }
+                                }
+                                Divider()
+                            }
+                        }.padding(.horizontal, 17).padding(.vertical, 8)
+                    }
+                }.frame(height: 230)
+            }.background(.white)
+                .navigationTitle("Shared bus routes").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(returnToTrip ? "Back to trip" : "Done") { dismiss() } } }
+        }.task {
+            guard let url = URL(string: apiBaseURLString) else { return }
+            let client = LiveRoutingClient(baseURL: url)
+            while !Task.isCancelled {
+                do {
+                    let value = try await client.busCorridor(line: line, fromStop: fromStop, toStop: toStop, near: near)
+                    guard !Task.isCancelled else { return }
+                    corridor = value; error = nil
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    self.error = "Shared route reports are unavailable."
+                }
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+            }
+        }
+    }
+    private func filterButton(_ title: String, value: String) -> some View {
+        Button { filter = value } label: {
+            Text(title).font(.subheadline.weight(.semibold)).padding(.horizontal, 12).frame(minHeight: 36)
+                .background(filter == value ? Theme.blue : Theme.canvas, in: Capsule())
+                .foregroundStyle(filter == value ? .white : Theme.blue)
+        }.buttonStyle(.plain).accessibilityAddTraits(filter == value ? [.isSelected] : [])
+    }
 }
 
 struct PlacePicker: View {

@@ -1,0 +1,4 @@
+{$CROSSTOWN_HOSTNAME} {
+    encode zstd gzip
+    reverse_proxy api:4173
+}

@@ -15,7 +15,7 @@ const badge=departure=>`<span class="live-line" style="--line-color:#2262aa">${e
 const feet=meters=>meters<30?'At map center':meters<805?`${Math.round(meters*3.28084/25)*25} ft away`:`${(meters/1609.344).toFixed(1)} mi away`;
 const directionOrder=direction=>direction==='Uptown'?0:direction==='Downtown'?1:2;
 
-export function attachLiveExplore({map,L,api,vehicles,getLocation,onSelect,openLineSheet}){
+export function attachLiveExplore({map,L,api,vehicles,getLocation,onSelect,openLineSheet,onReturnToJourney}){
   const panel=document.querySelector('#live-explore'),body=panel.querySelector('.live-board'),count=panel.querySelector('.live-count'),target=document.querySelector('#transit-target');
   const nearby=panel.querySelector('.transit-nearby');
   const heading=panel.querySelector('.live-title'),status=panel.querySelector('.live-map-report'),select=document.querySelector('#live-line-filter');
@@ -29,6 +29,7 @@ export function attachLiveExplore({map,L,api,vehicles,getLocation,onSelect,openL
   const dockRenderer=L.canvas({padding:.2});
   const linesSeen={subway:new Set(),bus:new Set()};
   let view='directions',data,network,focused,selectedStop,selectedLine='',pending,moveTimer,failure='',fitLine=false,tracking=false,dragging=false,settleTimer,refreshLineChoices;
+  let busContext=null,corridorLine='';
   const showingTransit=()=>view==='subway'||view==='bus';
 
   function targetPoint(){
@@ -48,6 +49,9 @@ export function attachLiveExplore({map,L,api,vehicles,getLocation,onSelect,openL
   function changeLine(line){
     if(line===selectedLine)return;
     selectedLine=line;fitLine=Boolean(line);network=null;data=null;focused=null;selectedStop=null;failure='';
+    busContext=view==='bus'&&line?{line,followCenter:true}:null;corridorLine='';
+    heading.textContent=busContext?'Buses on this stretch':titles[view];
+    target.hidden=!showingTransit();
     lines.clearLayers();body.scrollTop=0;nearby.scrollLeft=0;
     select.querySelector('.live-line-current').textContent=line?lineName(line):allLines();
     status.textContent=line&&view==='bus'?'Loading route path…':'';
@@ -157,6 +161,7 @@ export function attachLiveExplore({map,L,api,vehicles,getLocation,onSelect,openL
     return `<button class="${className}" data-track-trip="${esc(row.trackingId)}" title="Follow ${esc(row.line)}">${bullet}${time}</button>`;
   }
   function renderBoard(){
+    if(view==='bus'&&busContext){renderCorridorBoard();return;}
     const rows=(data?.departures||[]).filter(d=>(!selectedLine||(view==='bus'?normalizeLine(d.line)===normalizeLine(selectedLine):d.line===selectedLine))&&
       (view==='subway'||Date.parse(d.departureTime)>=Date.now()));
     for(const row of rows)linesSeen[view].add(row.line);
@@ -186,20 +191,49 @@ export function attachLiveExplore({map,L,api,vehicles,getLocation,onSelect,openL
       arrivals?arrivals+more:`<p class="live-empty">${esc(message)}</p>`);
     body.scrollTop=scroll;
   }
+  function renderCorridorBoard(){
+    nearby.hidden=true;nearby.innerHTML='';
+    heading.textContent='Buses on this stretch';
+    count.textContent=data?.from&&data?.to?`${data.from.name} → ${data.to.name}`:'Finding routes that travel together…';
+    if(!data){body.innerHTML=`<p class="live-empty">${esc(failure||'Checking shared routes…')}</p>`;return;}
+    const routes=data.lines||[],shown=corridorLine?routes.filter(item=>item.line===corridorLine):routes;
+    const filters=`<div class="bus-corridor-filters" role="group" aria-label="Buses on this stretch"><button data-corridor-line="" aria-pressed="${!corridorLine}">All ${routes.length}</button>${routes.map(item=>`<button data-corridor-line="${esc(item.line)}" aria-pressed="${corridorLine===item.line}">${esc(item.line)}</button>`).join('')}</div>`;
+    const back=`<button class="live-back" data-corridor-back>‹ ${busContext.returnToTrip?'Back to trip':'Nearby bus stops'}</button>`;
+    const blocked=data.feedStatus?.bus?.configured===false,stale=data.feedStatus?.bus?.stale;
+    const markup=shown.map(item=>`<div class="bus-corridor-row"><div><strong>${badge(item)}</strong><small>${esc(item.headsign)}</small><span class="corridor-stop">${item.sameBoardingStop?'Board at ':'Different stop · '}${esc(item.boardingStop.name)}</span>${!item.sameAlightingStop?`<span class="corridor-stop">Get off at ${esc(item.alightingStop.name)}</span>`:''}</div><span class="corridor-times">${!stale&&item.departures?.length?item.departures.map(row=>departureButton(row,'','bus-departure')).join(''):'<small>No live arrival</small>'}</span></div>`).join('');
+    const scroll=body.scrollTop;
+    body.innerHTML=back+filters+(blocked?'<p class="live-empty">Connect Bus Time in Sources for live buses.</p>':stale?'<p class="live-empty">Bus Time reports are stale.</p>':'')+(markup||`<p class="live-empty">${esc(data.notice||'No shared route patterns found here.')}</p>`);
+    body.scrollTop=scroll;
+    renderStops();
+  }
   async function refresh(){
     if(view==='directions'||tracking||document.hidden)return;
     if(view==='subway'){vehicles.refresh();return;}
     pending?.abort();
     const controller=new AbortController();pending=controller;
     const center=showingTransit()?map.containerPointToLatLng(targetPoint()):map.getCenter();
-    const where=focused?.coordinate||{latitude:center.lat,longitude:center.lng};
+    const where=(view==='bus'&&busContext?.coordinate)||focused?.coordinate||{latitude:center.lat,longitude:center.lng};
     const query=new URLSearchParams({lat:where.latitude.toFixed(4),lon:where.longitude.toFixed(4),mode:view});
     if(focused)query.set('stop',focused.id);
     if(showingTransit()&&selectedLine)query.set('line',selectedLine);
+    if(view==='bus'&&busContext){
+      query.set('line',busContext.line);
+      if(busContext.fromStop)query.set('fromStop',busContext.fromStop);
+      if(busContext.toStop)query.set('toStop',busContext.toStop);
+    }
     try{
-      const result=await api(view==='bike'?'/bike-stations':'/transit?'+query,{signal:controller.signal});
+      const result=await api(view==='bike'?'/bike-stations':view==='bus'&&busContext?'/bus-corridor?'+query:'/transit?'+query,{signal:controller.signal});
       if(pending!==controller)return;
       data=result;failure='';
+      if(view==='bus'&&busContext){
+        if(busContext.followCenter&&result.from&&result.to){
+          busContext.fromStop=result.from.id;busContext.toStop=result.to.id;busContext.coordinate=result.from.coordinate;
+        }
+        network=result.network;
+        const selected=corridorLine?result.lines.filter(item=>item.line===corridorLine):result.lines;
+        vehicles.setBusCorridor(selected);
+        drawNetwork();
+      }
     }catch(error){
       if(pending!==controller||error.name==='AbortError')return;
       failure=view==='bike'?'Dock reports unavailable. Try refreshing.':'Departure reports unavailable here.';
@@ -220,10 +254,12 @@ export function attachLiveExplore({map,L,api,vehicles,getLocation,onSelect,openL
     nearby.hidden=true;nearby.innerHTML='';
     pending?.abort();pending=null;clearTimeout(moveTimer);
     lines.clearLayers();stops.clearLayers();dockLayer.clearLayers();
+    busContext=null;corridorLine='';
   }
   map.on('dragstart',()=>{
     if(!showingTransit()||tracking)return;
     vehicles.setStationPredictions([]);
+    if(busContext?.followCenter){delete busContext.fromStop;delete busContext.toStop;delete busContext.coordinate;}
     dragging=true;
     target.classList.remove('settled');
     focused=null;selectedStop=null;pending?.abort();pending=null;
@@ -249,8 +285,17 @@ export function attachLiveExplore({map,L,api,vehicles,getLocation,onSelect,openL
     const button=event.target.closest('button');
     if(!button)return;
     if(button.dataset.selectLine){changeLine(button.dataset.selectLine);return;}
+    if(button.hasAttribute('data-corridor-line')){
+      corridorLine=button.dataset.corridorLine;
+      vehicles.setBusCorridor(corridorLine?data.lines.filter(item=>item.line===corridorLine):data.lines);
+      renderCorridorBoard();return;
+    }
+    if(button.hasAttribute('data-corridor-back')){
+      if(busContext?.returnToTrip){onReturnToJourney?.();return;}
+      changeLine('');heading.textContent=titles.bus;return;
+    }
     if(button.dataset.trackTrip){
-      const row=data?.departures?.find(item=>item.trackingId===button.dataset.trackTrip&&stationID(item)===selectedStop);
+      const row=data?.departures?.find(item=>item.trackingId===button.dataset.trackTrip&&(busContext||stationID(item)===selectedStop));
       if(row)onSelect(vehicles.findTrip(row.trackingId)||{...row,accuracy:'arrival-only',
         status:`Estimated arrival at ${row.stop.name}`,directionLabel:row.direction,reportedAt:row.predictionReportedAt});
       return;
@@ -282,7 +327,29 @@ export function attachLiveExplore({map,L,api,vehicles,getLocation,onSelect,openL
     if(updateLiveTimes(body,vehicles.findTrip)&&view==='subway')renderBoard();
   },1000);
 
+  function drawNetwork(){
+    lines.clearLayers();
+    const paths=(network?.segments||[]).filter(segment=>segment.points.length>1);
+    const weight=selectedLine?5.5:4;
+    for(const segment of paths)L.polyline(segment.points,{renderer:railRenderer,color:'#fff',weight:weight+2.5,interactive:false}).addTo(lines);
+    for(const segment of paths)L.polyline(segment.points,{renderer:railRenderer,color:view==='bus'?'#2262aa':subwayStyle(segment.line,segment.color).color,weight,opacity:.92,interactive:false}).addTo(lines);
+    if(fitLine&&paths.length){
+      fitLine=false;
+      const narrow=matchMedia('(max-width:700px)').matches,bottom=map.getSize().y*.34;
+      map.fitBounds(L.latLngBounds(paths.flatMap(segment=>segment.points)),{maxZoom:15,animate:false,
+        paddingTopLeft:narrow?[18,114]:[400,84],paddingBottomRight:narrow?[18,bottom+98]:[28,48]});
+    }
+  }
+
   return {
+    openBusRoute(leg,{returnToTrip=false}={}){
+      selectedLine=leg.line;corridorLine='';
+      busContext={line:leg.line,fromStop:leg.boardStopId,toStop:leg.alightStopId,coordinate:leg.from?.coordinate,returnToTrip};
+      target.hidden=Boolean(leg.boardStopId);
+      data=null;network=null;focused=null;selectedStop=null;failure='';fitLine=true;
+      select.querySelector('.live-line-current').textContent=leg.line+' · shared routes';
+      vehicles.setLine(leg.line);renderCorridorBoard();refresh();
+    },
     subwayBoardQuery(){
       if(view!=='subway'||tracking||dragging)return null;
       const center=map.containerPointToLatLng(targetPoint());
@@ -313,6 +380,10 @@ export function attachLiveExplore({map,L,api,vehicles,getLocation,onSelect,openL
     },
     vehicleReport(mode,result){
       if(mode!==view||view==='directions'||view==='bike')return;
+      if(view==='bus'&&busContext){
+        status.textContent=result?`${result.vehicles.length} live bus locations${result.feedStatus.busVehicles?.stale?' · GPS unavailable':''}`:'Bus locations unavailable';
+        return;
+      }
       network=result?.network;
       const known=linesSeen[view].size;
       for(const line of result?.availableLines||[])linesSeen[view].add(line);

@@ -6,6 +6,7 @@ const required = [
   'Backend/data/restaurants.json',
   'Backend/data/shapes.json',
   'Backend/data/station-entrances.json',
+  'Backend/data/bus-corridors.json',
   'Backend/community-server.mjs',
   'netlify/functions/api.mjs',
   'Web/dist/index.html',

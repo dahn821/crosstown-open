@@ -1,0 +1,10 @@
+FROM node:24-bookworm-slim
+WORKDIR /app
+COPY Backend/package.json Backend/package-lock.json ./Backend/
+RUN npm ci --omit=dev --prefix Backend
+COPY Backend ./Backend
+COPY Web/dist ./Web/dist
+USER node
+ENV PORT=4173 CROSSTOWN_BIND=0.0.0.0
+EXPOSE 4173
+CMD ["node", "--use-env-proxy", "Backend/resident-server.mjs"]

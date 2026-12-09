@@ -32,6 +32,15 @@ function store(){
  result.entries.set('gtfs',{sourceTimestamp:now,message:{entity:[{id:'train',vehicle:{trip:{tripId:'train-trip',routeId:'6'},timestamp:seconds,currentStatus:1,stopId:'632N'}}]}});
  return result;
 }
+test('a bus corridor preserves route identities and filters opposite or unknown directions',()=>{
+ const s=store(),original=s.entries.get('busVehicles').message.entity[0];
+ s.entries.get('busVehicles').message.entity=[0,1,undefined].map((directionId,index)=>({id:String(index),vehicle:{...original.vehicle,
+  vehicle:{id:String(index)},trip:{...original.vehicle.trip,tripId:'bus-'+index,...(directionId==null?{}:{directionId})}}}));
+ const query=vehicleQuery(new URLSearchParams({modes:'bus',lines:'M34-SBS',busDirections:'M34-SBS:0'}));
+ const result=vehicleSnapshot(s,{...query,now});
+ assert.equal(result.vehicles.length,1);assert.equal(result.vehicles[0].directionId,0);assert.equal(result.vehicles[0].line,'M34-SBS');
+ assert.throws(()=>vehicleQuery(new URLSearchParams({busDirections:'M1:2'})));
+});
 test('bus markers preserve measured GPS while subway markers explicitly use station reports',()=>{
  const result=vehicleSnapshot(store(),{now});assert.equal(result.vehicles.length,2);
  const bus=result.vehicles.find(v=>v.mode==='bus'),train=result.vehicles.find(v=>v.mode==='subway');

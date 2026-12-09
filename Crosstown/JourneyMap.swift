@@ -11,6 +11,8 @@ struct JourneyMap: View {
     var showsLiveVehicles = false
     var busStops: [Place] = []
     var selectedLine = ""
+    var busCorridor: BusCorridor? = nil
+    var busLineFilter = ""
     var boardLocation: Coordinate? = nil
     var boardStop: String? = nil
     var refreshRequest = 0
@@ -56,11 +58,12 @@ struct JourneyMap: View {
         return (route?.legs.flatMap { [$0.stationGuidance?.entry, $0.stationGuidance?.exit].compactMap { $0 } } ?? [])
             .filter { seen.insert($0.id).inserted }
     }
-    private var routeLines: [String] { selectedLine.isEmpty ? [] : [selectedLine] }
+    private var corridorLines: [BusCorridorLine] { busCorridor?.lines.filter { busLineFilter.isEmpty || $0.line == busLineFilter } ?? [] }
+    private var routeLines: [String] { busCorridor != nil ? corridorLines.map(\.line) : selectedLine.isEmpty ? [] : [selectedLine] }
     private var vehiclesEnabled: Bool { liveMode != nil || showsLiveVehicles }
     private var queryID: String {
         [vehiclesEnabled ? apiBaseURLString ?? "" : "", liveMode?.rawValue ?? "",
-         queryBounds.map { String($0) }.joined(separator: ","), selectedLine, boardStop ?? "",
+         queryBounds.map { String($0) }.joined(separator: ","), selectedLine, routeLines.joined(separator: ","), boardStop ?? "",
          boardLocation.map { "\($0.latitude),\($0.longitude)" } ?? "", String(refreshRequest)].joined(separator: "|")
     }
     var body: some View {
@@ -83,7 +86,7 @@ struct JourneyMap: View {
                             lineJoin: .round, dash: leg.mode == .walk ? [2, 7] : []))
                 }
             }
-            if let network = snapshot?.network, let liveMode {
+            if let network = busCorridor?.network ?? snapshot?.network, let liveMode {
                 ForEach(Array(network.segments.enumerated()), id: \.offset) { _, segment in
                     MapPolyline(coordinates: segmentCoordinates(segment)).stroke(.white, style: railStroke(width: 7))
                 }
@@ -174,11 +177,11 @@ struct JourneyMap: View {
             while !Task.isCancelled {
                 do {
                     let result = try await client.vehicles(bounds: queryBounds, lines: routeLines, mode: liveMode,
-                                                           near: boardLocation, stop: boardStop)
+                                                           near: boardLocation, stop: boardStop, busCorridor: corridorLines)
                     guard !Task.isCancelled else { return }
                     snapshot = result; vehicleError = nil
                     onVehicleSnapshot?(result)
-                    if !selectedLine.isEmpty, fittedLine != selectedLine, let network = result.network,
+                    if !selectedLine.isEmpty, fittedLine != selectedLine, let network = busCorridor?.network ?? result.network,
                        fitPath(network.segments.flatMap(segmentCoordinates)) { fittedLine = selectedLine }
                 } catch {
                     guard !Task.isCancelled else { return }
@@ -286,7 +289,7 @@ struct JourneyMap: View {
                 }
                 .frame(minWidth: 30, minHeight: 33).contentShape(Rectangle())
         } else {
-            VehicleMapPin(vehicle: vehicle, compact: queryBounds[2] - queryBounds[0] > 0.045)
+            VehicleMapPin(vehicle: vehicle, compact: busCorridor == nil && queryBounds[2] - queryBounds[0] > 0.045)
         }
     }
     private func visibleVehicles(at now: Date) -> [LiveVehicle] {

@@ -150,6 +150,10 @@ function initMap(){
    getSubwayBoard:()=>liveExplore?.subwayBoardQuery()});
  liveExplore=attachLiveExplore({map,L,api,vehicles:vehicleMap,getLocation:()=>state.origin?.coordinate,onSelect:selectVehicle,openLineSheet:(title,body)=>{
    state.modal={type:'line'};openSheet(title,body);return sheet;
+ },onReturnToJourney:()=>{
+   const route=state.busJourney;setMainView('directions');
+   if(route)detail(route,{focus:true,expand:true});
+   state.busJourney=null;
  }});
  vehicleTracking=attachVehicleTracking({map,L,api,findTrip:vehicleMap.findTrip,onReport:vehicleMap.setTrackingReport,onChange:id=>{
    liveExplore.setTracking(Boolean(id));vehicleMap.setSelectedTrip(id);
@@ -332,6 +336,7 @@ function journeyLeg(r,leg,index){
    <div class="journey-service">${lineBadges({...leg,lineOptions:null})}<span>${leg.headsign?'Toward '+esc(leg.headsign):duration+' min ride'}</span>${fit}</div>
    ${guidance?`<p class="platform-guidance">Follow signs for ${esc(guidance.boarding)}.</p>${carPosition}`:''}
    <p class="${leg.realtime?'live-note':''}">${leg.realtime?'Live departure':'Scheduled departure'}${leg.waitingMinutes>=1?' · '+mins(leg.waitingMinutes)+' min wait':''}</p>
+   ${leg.mode==='bus'?`<button class="bus-journey-live" data-journey-bus="${index}">${icon('bus')}<span>Live buses on this stretch</span>${icon('chevron')}</button>`:''}
    ${leg.mode==='subway'?trainChoices(r,index):''}${stops}
    <div class="journey-step journey-exit"><div><small>Get off at</small><strong>${esc(leg.to.name)}</strong></div><time datetime="${esc(leg.arrivalTime)}">${clock(leg.arrivalTime)}</time></div>
    ${guidance?.transfer?`<p class="platform-guidance">${esc(guidance.transfer)}</p>`:''}
@@ -404,7 +409,7 @@ async function sources(){
  state.modal={type:'sources'};openSheet('Live sources','<div class="loading"><i></i><span>Checking providers…</span></div>');
  try{const h=await api('/health');state.health=h;if(state.modal?.type!=='sources')return;
  const f=h.feeds,s=f.subway.filter(x=>!x.stale),latest=s.sort((a,b)=>b.sourceTimestamp.localeCompare(a.sourceTimestamp))[0];
- const routing=h.router.mode==='community'?`<a href="https://transitous.org/sources/" target="_blank" rel="noopener">Transitous data sources</a> · <a href="https://github.com/dahn821/crosstown-open" target="_blank" rel="noopener">Crosstown source</a></p><p>Transitous receives your trip coordinates for routing. Tap Refresh for a new plan.`:'OpenTripPlanner · MTA schedules · OpenStreetMap streets for all five boroughs.';
+ const routing=h.router.mode==='community'?`<a href="https://transitous.org/sources/" target="_blank" rel="noopener">Transitous data sources</a> · <a href="https://github.com/dahn821/crosstown-open" target="_blank" rel="noopener">Crosstown source</a></p><p>Transitous receives your trip coordinates for routing. Tap Refresh for a new plan.`:h.router.mode==='resident'?'Dedicated NYC MOTIS routing · MTA schedules · OpenStreetMap streets. The configured server receives trip coordinates for routing.':'OpenTripPlanner · MTA schedules · OpenStreetMap streets for all five boroughs.';
  openSheet('Live sources',`<div class="source-row"><div>NYC street routing <small class="${h.router.ready?'live-note':'amber'}">${h.router.ready?'Connected':'Starting'}</small></div><p>${routing}</p></div><div class="source-row"><div>Subway predictions <small class="${s.length?'live-note':'amber'}">${s.length} of 8 feeds fresh</small></div><p>Latest report ${clock(latest?.sourceTimestamp)}. A route says live only when a reachable train reports both your boarding and alighting stops.</p></div><div class="source-row"><div>Citi Bike availability <small class="${f.bikes.stale?'amber':'live-note'}">${f.bikes.stale?'Stale / unavailable':f.bikes.stations+' stations'}</small></div><p>Provider report ${clock(f.bikes.sourceTimestamp)}. Current classic bikes and return docks are checked; arrival availability is not guaranteed.</p></div><div class="source-row"><div>Bus Time <small class="${f.bus.configured&&!f.bus.stale?'live-note':'amber'}">${f.bus.configured?(f.bus.stale?'Unavailable':'Connected'):'API key needed'}</small></div><p>${f.bus.configured?'Bus predictions refresh with the other feeds.':'Turn off live-only transit to see scheduled buses.'}</p>${h.localSetupAvailable?`<button class="primary" style="margin-top:12px" data-action="bus-setup">${f.bus.configured?'Update Bus Time key':'Connect Bus Time'}</button>`:''}</div><p class="hint" style="margin-top:18px">Street times, outside exposure and fares are estimates. Above-ground estimates use MTA station structures.</p><a class="source-link" href="https://register.developer.obanyc.com/" target="_blank" rel="noopener">Request a Bus Time key ↗</a>`);updateFreshness();}
  catch(e){openSheet('Live sources',`<div class="empty"><h3>Server connection needed.</h3><p>${esc(e.message)}</p><p class="hint">Run Start Crosstown.command from the downloaded project. The live app opens at localhost:4173.</p></div>`);}
 }
@@ -627,6 +632,11 @@ document.addEventListener('click',event=>{
  if(b.dataset.removeFavorite!=null){if(updateFavorites(state.favoritePlaces.filter((_,i)=>i!==Number(b.dataset.removeFavorite))))savedTrips();return;}
  if(b.dataset.route!=null){state.selected=Number(b.dataset.route);renderRoutes();detail(currentRoutes()[state.selected],{focus:true,expand:true});return;}
  if(b.dataset.journeyLeg!=null){fitJourneyLeg(Number(b.dataset.journeyLeg));return;}
+ if(b.dataset.journeyBus!=null){
+   const route=state.journey?.route,leg=route?.legs[Number(b.dataset.journeyBus)];
+   if(leg?.mode==='bus'&&!state.journey?.navigator){state.busJourney=route;setMainView('bus');liveExplore.openBusRoute(leg,{returnToTrip:true});}
+   return;
+ }
  if(b.dataset.guidanceMap!=null){
   const point=state.journey?.route.legs[Number(b.dataset.guidanceMap)]?.stationGuidance?.[b.dataset.guidanceKind];
   if(point){mobileLayout.showMap();map.setView([point.coordinate.latitude,point.coordinate.longitude],18);L.popup().setLatLng([point.coordinate.latitude,point.coordinate.longitude]).setContent(esc(point.name)).openOn(map);}
@@ -681,6 +691,6 @@ function openLinkedBikePaces(){
 }
 openLinkedBikePaces();
 window.addEventListener('hashchange',openLinkedBikePaces);
-try{const [d,health]=await Promise.all([api('/places'),api('/health?feeds=plan')]);state.landmarks=d.places;state.health=health;if(health.router.mode==='community'){app.dataset.hosted='true';map.attributionControl.addAttribution('<a href="https://transitous.org/sources/" target="_blank" rel="noopener">Transitous</a>');}else state.destination??=d.places.find(p=>p.id==='ues')??d.places[1];renderRoutes();if(new URLSearchParams(location.search).get('setup')==='bus-time'&&state.health.localSetupAvailable)busSetup();await planTrip();}catch(e){state.loading=false;state.error=e.message;renderRoutes();}
+try{const [d,health]=await Promise.all([api('/places'),api('/health?feeds=plan')]);state.landmarks=d.places;state.health=health;if(['community','resident'].includes(health.router.mode)){app.dataset.hosted='true';if(health.router.mode==='community')map.attributionControl.addAttribution('<a href="https://transitous.org/sources/" target="_blank" rel="noopener">Transitous</a>');}else state.destination??=d.places.find(p=>p.id==='ues')??d.places[1];renderRoutes();if(new URLSearchParams(location.search).get('setup')==='bus-time'&&state.health.localSetupAvailable)busSetup();await planTrip();}catch(e){state.loading=false;state.error=e.message;renderRoutes();}
 setInterval(()=>{updateFreshness();if(document.hidden)return;if(state.mainView==='directions'&&state.health?.router?.ready&&state.health.router.mode!=='community'&&!sheet.open&&!state.journey&&!state.loading&&state.origin)refreshTrip({quiet:true});},30000);
 window.addEventListener('resize',()=>{map?.invalidateSize();drawRoute(false);});

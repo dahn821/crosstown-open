@@ -222,3 +222,14 @@ button:is(.subway-arrival,.bus-departure):hover { background:#dbe8fc; }
   .map-tabs .icon { display:none; }
   .bus-arrival>span:last-child { max-width:80px; }
 }
+.bus-corridor-filters{display:flex;gap:7px;overflow-x:auto;padding:8px 0 10px}
+.bus-corridor-filters button{white-space:nowrap;border:1px solid #d9e4ed;border-radius:18px;padding:7px 13px;min-height:36px;background:#f0f5fa;color:#24435f;font-weight:700}
+.bus-corridor-filters button[aria-pressed=true]{background:#2262aa;border-color:#2262aa;color:#fff}
+.bus-corridor-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;padding:12px 0;border-top:1px solid #e9eef2;text-align:left}
+.bus-corridor-row>div>small{display:block;font-size:11px;color:#5a6d7b;margin:5px 0;line-height:1.4}
+.corridor-stop{display:block;font-size:12px;line-height:1.5;color:#354e61}
+.corridor-times{display:flex;gap:5px;align-items:flex-start;flex-wrap:wrap;justify-content:flex-end;max-width:170px}
+.corridor-times>small{font-size:12px;color:#647786;margin-top:7px}
+.bus-journey-live{display:flex;align-items:center;gap:9px;min-height:44px;width:100%;padding:10px 12px;margin:10px 0;background:#e9f2fc;border:0;border-radius:12px;color:#18549a;text-align:left;font-weight:650}
+.bus-journey-live span{flex:1}
+.bus-journey-live svg{width:20px;height:20px}

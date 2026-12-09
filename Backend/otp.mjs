@@ -302,7 +302,7 @@ function fasterSubwayTransfers(pairs,request,store){
 export async function route(input,store,{searcher=search,feedsReady={},onPreview,onProgress,bikeCandidateLimit=8,rentalTransitFamilies=true,egressBikeConnections=false,lowAssistPickupLimit=4}={}){
   const request=validateRequest(input),p=request.preferences,families=searchFamilies(p,Boolean(store.busKey)).filter(m=>rentalTransitFamilies||!JSON.stringify(m.transit||{}).includes('BICYCLE_RENTAL'));
   const availableRaw=[];
-  let finished=false;
+  let finished=false,lastProgress=-Infinity;
   const publish=async raws=>{
     if(finished||!raws.length)return;
     const modes=new Set(raws.flatMap(raw=>raw.legs.map(leg=>leg.mode)));
@@ -310,11 +310,16 @@ export async function route(input,store,{searcher=search,feedsReady={},onPreview
       modes.has('BICYCLE')&&feedsReady.bike]);
     if(finished)return;
     availableRaw.push(...raws);
+    // Keep every candidate for the final comparison. Avoid repeatedly
+    // normalizing and serializing the same geometry when families finish
+    // together, especially on a single-core resident server.
+    if(performance.now()-lastProgress<100)return;
     const snapshot=predictionSnapshot(store);
     const valid=availableRaw.map(raw=>normalize(raw,request,snapshot)).filter(Boolean);
     if(!valid.length)return;
     const routeGroups=compareModes(valid,p),routes=bestRoutes(valid,p);
     if(!routes.length)return;
+    lastProgress=performance.now();
     for(const route of new Set([...routes,...Object.values(routeGroups).flat()]))addStationGuidance(route,store);
     onProgress?.({routes,routeGroups,alternativeRoutes:{},notice:'Comparing more routes.',isSample:false,
       searchComplete:false,consideredRoutes:availableRaw.length,generatedAt:new Date().toISOString(),feedStatus:store.status()});

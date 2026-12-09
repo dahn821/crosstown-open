@@ -104,3 +104,42 @@ test('street routes share topology across arrival times and skip impossible walk
   assert.deepEqual(tooFar,[]);
   assert.equal(calls,2);
 });
+
+test('a dedicated router uses the configured endpoint and never caches failed searches',async()=>{
+  const requested=[];
+  const adapter=createTransitousSearch({}, {routingURL:'http://router:9072/api/v6/plan',fetcher:async url=>{
+    requested.push(new URL(url));
+    return requested.length===1?new Response(null,{status:503}):Response.json({direct:[]});
+  }});
+  const place=latitude=>({location:{coordinate:{latitude,longitude:-73.98}}});
+  const args=[place(40.75),place(40.755),{directOnly:true,direct:['WALK']},defaults(),Date.now()];
+  await assert.rejects(adapter.search(...args),/HTTP 503/);
+  assert.deepEqual(await adapter.search(...args),[]);
+  assert.deepEqual(await adapter.search(...args),[]);
+  assert.equal(requested.length,2);
+  assert(requested.every(url=>url.origin==='http://router:9072'&&url.pathname==='/api/v6/plan'));
+  assert.equal(adapter.metrics.failedRequests,1);
+  assert.equal(adapter.metrics.requests,2);
+  assert.equal(adapter.metrics.cacheHits,1);
+  for(const routingURL of ['ftp://router/plan','https://secret@router/plan','https://router/plan?key=secret','https://router/plan#fragment']){
+    assert.throws(()=>createTransitousSearch({}, {routingURL}),/routing URL/);
+  }
+});
+
+test('a failed mode comparison cannot be reported as a complete fast search',async()=>{
+  const origin={id:'a',name:'A',coordinate:{latitude:40.75,longitude:-73.98}};
+  const destination={id:'b',name:'B',coordinate:{latitude:40.751,longitude:-73.98}};
+  const walking={legs:[{mode:'WALK',from:{name:'A',lat:40.75,lon:-73.98},
+    to:{name:'B',lat:40.751,lon:-73.98},duration:120,legGeometry:{points:'_p~iF~ps|U_ulLnnqC',precision:5}}]};
+  const handle=createCommunityAPI({lookup,restaurants:{restaurants:[]},routingURL:'http://router:9072/api/v6/plan',
+    fetcher:async url=>url.searchParams.get('transitModes')==='BUS'?new Response(null,{status:503}):Response.json({direct:[walking]})});
+  const response=await handle(request('/api/plan',{method:'POST',body:JSON.stringify({origin,destination,
+    preferences:{modes:['walk','bus'],requireLiveTransit:false}})}));
+  const plan=await response.json();
+  assert.equal(response.status,200);
+  assert.equal(plan.routes[0].minutes,2);
+  assert.equal(plan.partialSearch,true);
+  assert.equal(plan.routingStats.providerFailures,1);
+  assert(plan.searchIssues.length>0);
+  assert.equal(plan.router.mode,'resident');
+});

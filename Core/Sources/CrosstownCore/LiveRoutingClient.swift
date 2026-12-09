@@ -38,13 +38,16 @@ public actor LiveRoutingClient {
         if !includeFeeds { components.queryItems = [URLQueryItem(name: "feeds", value: "0")] }
         return try await fetch(URLRequest(url: components.url!), as: LiveHealth.self)
     }
-    public func vehicles(bounds: [Double], lines: [String] = [], mode: TravelMode? = nil, near station: Coordinate? = nil, stop: String? = nil) async throws -> VehicleSnapshot {
+    public func vehicles(bounds: [Double], lines: [String] = [], mode: TravelMode? = nil, near station: Coordinate? = nil, stop: String? = nil, busCorridor: [BusCorridorLine] = []) async throws -> VehicleSnapshot {
         var components = URLComponents(url: endpoint("vehicles"), resolvingAgainstBaseURL: false)!
         components.queryItems = [URLQueryItem(name: "bbox", value: bounds.map { String($0) }.joined(separator: ","))]
         if !lines.isEmpty { components.queryItems?.append(URLQueryItem(name: "lines", value: lines.joined(separator: ","))) }
         if let mode { components.queryItems?.append(URLQueryItem(name: "modes", value: mode.rawValue)) }
-        if mode == .subway || (mode == .bus && lines.count == 1) {
+        if mode == .subway || (mode == .bus && lines.count == 1 && busCorridor.isEmpty) {
             components.queryItems?.append(URLQueryItem(name: "network", value: "1"))
+        }
+        if !busCorridor.isEmpty {
+            components.queryItems?.append(URLQueryItem(name: "busDirections", value: busCorridor.flatMap { item in item.directionIds.map { item.line + ":" + String($0) } }.joined(separator: ",")))
         }
         if mode == .subway, let station {
             components.queryItems?.append(URLQueryItem(name: "lat", value: String(station.latitude)))
@@ -52,6 +55,17 @@ public actor LiveRoutingClient {
             if let stop { components.queryItems?.append(URLQueryItem(name: "stop", value: stop)) }
         }
         return try await fetch(URLRequest(url: components.url!), as: VehicleSnapshot.self)
+    }
+    public func busCorridor(line: String, fromStop: String? = nil, toStop: String? = nil, near: Coordinate? = nil) async throws -> BusCorridor {
+        var components = URLComponents(url: endpoint("bus-corridor"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "line", value: line)]
+        if let fromStop { components.queryItems?.append(URLQueryItem(name: "fromStop", value: fromStop)) }
+        if let toStop { components.queryItems?.append(URLQueryItem(name: "toStop", value: toStop)) }
+        if let near {
+            components.queryItems?.append(URLQueryItem(name: "lat", value: String(near.latitude)))
+            components.queryItems?.append(URLQueryItem(name: "lon", value: String(near.longitude)))
+        }
+        return try await fetch(URLRequest(url: components.url!), as: BusCorridor.self)
     }
     public func vehicleTrip(id: String) async throws -> VehicleTrip {
         var components = URLComponents(url: endpoint("vehicle-trip"), resolvingAgainstBaseURL: false)!

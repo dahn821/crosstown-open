@@ -85,4 +85,13 @@ final class LiveModelsTests: XCTestCase {
         XCTAssertTrue(route.title.contains("B/D")); XCTAssertEqual(route.legs[index].tripId, "reported-trip")
         XCTAssertEqual(route.alternativeIds, ["reported-trip"])
     }
+    func testSharedBusCorridorDecodesActualStopsAndSeparateLines() throws {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "live-bus-corridor", withExtension: "json", subdirectory: "Fixtures"))
+        let corridor = try JSONDecoder().decode(BusCorridor.self, from: Data(contentsOf: url))
+        XCTAssertEqual(corridor.lines.map(\.line), ["M1", "M2", "M3", "M4"])
+        let m3 = try XCTUnwrap(corridor.lines.first { $0.line == "M3" })
+        XCTAssertFalse(m3.sameBoardingStop)
+        XCTAssertTrue(m3.boardingStop.name.contains("37 St"))
+        XCTAssertFalse(corridor.network?.segments.isEmpty ?? true)
+    }
 }

@@ -94,6 +94,8 @@ public struct RouteLeg: Codable, Identifiable, Sendable {
     public var mode: TravelMode
     public var line: String?
     public var tripId: String? = nil
+    public var boardStopId: String? = nil
+    public var alightStopId: String? = nil
     public var routeColor: String? = nil
     public var lineOptions: [TransitLineOption]? = nil
     public var distanceMeters: Double? = nil
@@ -511,4 +513,31 @@ public struct TransitNetwork: Codable, Sendable {
     }
     public var segments: [Segment]
     public var stations: [Station]
+}
+
+public struct BusCorridorStop: Codable, Identifiable, Sendable {
+    public var id: String
+    public var name: String
+    public var coordinate: Coordinate
+    public var place: Place { Place(id: id, name: name, neighborhood: "New York City", coordinate: coordinate) }
+}
+public struct BusCorridorLine: Codable, Identifiable, Sendable {
+    public var id: String { line }
+    public var line: String
+    public var directionIds: [Int]
+    public var headsign: String
+    public var boardingStop: BusCorridorStop
+    public var alightingStop: BusCorridorStop
+    public var sameBoardingStop: Bool
+    public var sameAlightingStop: Bool
+    public var departures: [TransitDeparture]
+}
+public struct BusCorridor: Codable, Sendable {
+    public var line: String
+    public var from: BusCorridorStop?
+    public var to: BusCorridorStop?
+    public var lines: [BusCorridorLine]
+    public var network: TransitNetwork?
+    public var feedStatus: LiveFeedStatus
+    public var notice: String?
 }

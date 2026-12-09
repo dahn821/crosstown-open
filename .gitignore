@@ -7,3 +7,5 @@ node_modules
 .swiftpm/
 DerivedData/
 xcuserdata/
+.cache/
+artifacts/

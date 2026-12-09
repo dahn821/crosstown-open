@@ -1,0 +1,12 @@
+.git
+.netlify
+node_modules
+**/node_modules
+.cache
+**/.env
+**/.env.*
+DerivedData
+Core
+Crosstown
+Crosstown.xcodeproj
+artifacts

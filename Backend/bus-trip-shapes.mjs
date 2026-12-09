@@ -1,5 +1,6 @@
 import {busStopID,busStopName} from './feeds.mjs';
 import {createTripGeometry} from './subway-shapes.mjs';
+import {staticBusNetwork} from './bus-corridors.mjs';
 
 const byStore=new WeakMap();
 const agencies=['MTA NYCT','MTABC'];
@@ -73,6 +74,8 @@ export async function busLineStops(store,line){
 }
 
 export async function busLineNetwork(store,line){
+  const saved=staticBusNetwork(store,line);
+  if(saved)return saved;
   const data=await loadBusRoute(store,line);
   if(!data)return {segments:[],stations:[],unmatchedSegments:0};
   const directional=data.groups.flatMap(group=>group.points);

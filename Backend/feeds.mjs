@@ -156,7 +156,7 @@ export class FeedStore {
           const next=nextCall&&(stopByKey.get(key(mode,nextCall.stopId))||this.busStops.get(busStopID(nextCall.stopId)));
           const direction=mode==='subway'?subwayDirection(call.stopId,this.subwayCatalog.metadata.get(stationStopID(call.stopId))):next?'Toward '+busStopName(next.name):null;
           const routeColor=route?.color||(mode==='subway'?this.tripIndex.routes?.[line]?.route_color:null);
-          found.set(id,{id,mode,line,trackingId:trackingId(name,trip),stationId:stop.stationId,stop:{id:stop.gtfsId,name:stop.name,neighborhood:'New York City',coordinate:{latitude:stop.lat,longitude:stop.lon},selectable:true},metersAway:stop.distance,arrivalTime:new Date(prediction.arrival).toISOString(),departureTime:new Date(prediction.departure).toISOString(),direction,routeColor:routeColor||null,predictionReportedAt:new Date(reportedAt).toISOString()});
+          found.set(id,{id,mode,line,tripId:trip.tripId,trackingId:trackingId(name,trip),stationId:stop.stationId,stop:{id:stop.gtfsId,name:stop.name,neighborhood:'New York City',coordinate:{latitude:stop.lat,longitude:stop.lon},selectable:true},metersAway:stop.distance,arrivalTime:new Date(prediction.arrival).toISOString(),departureTime:new Date(prediction.departure).toISOString(),direction,routeColor:routeColor||null,predictionReportedAt:new Date(reportedAt).toISOString()});
         }
       }
     }

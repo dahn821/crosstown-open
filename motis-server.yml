@@ -1,0 +1,29 @@
+server:
+  host: 0.0.0.0
+  port: 9072
+  n_threads: 2
+osm: /input/nyc.osm.pbf
+street_routing: true
+osr_footpath: true
+geocoding: false
+reverse_geocoding: false
+timetable:
+  with_shapes: true
+  datasets:
+    us-ny-MTA-NYCSubway:
+      path: /input/subway.gtfs.zip
+      default_bikes_allowed: true
+    us-ny-MTA-NYCTManhattan:
+      path: /input/manhattan.gtfs.zip
+    us-ny-MTA-NYCTBrooklyn:
+      path: /input/b.gtfs.zip
+    us-ny-MTA-NYCTBronx:
+      path: /input/bx.gtfs.zip
+    us-ny-MTA-NYCTQueens:
+      path: /input/q.gtfs.zip
+    us-ny-MTA-NYCTStatenIsland:
+      path: /input/si.gtfs.zip
+    us-ny-MTA-MTABC:
+      path: /input/busco.gtfs.zip
+logging:
+  log_level: error

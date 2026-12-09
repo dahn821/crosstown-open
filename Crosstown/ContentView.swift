@@ -96,7 +96,7 @@ struct ContentView: View {
         }
         .sheet(item: $selectedRoute) { route in
             let current = comparedRoutes.first { $0.id == (route.groupId ?? route.id) } ?? model.resolvedRoute(route)
-            RouteDetail(route: current, alternatives: model.departureOptions(for: current), onChooseDeparture: model.chooseDeparture, isSaved: model.isCurrentTripSaved, onSave: { model.save(route) }, onRefresh: { await model.refresh() })
+            RouteDetail(route: current, alternatives: model.departureOptions(for: current), onChooseDeparture: model.chooseDeparture, isSaved: model.isCurrentTripSaved, onSave: { model.save(route) }, onRefresh: { await model.refresh() }, apiBaseURLString: model.apiBaseURLString)
         }
         .sheet(isPresented: $aboutPresented) { SourcesView(model: model) }
         .sheet(isPresented: $timePresented) {

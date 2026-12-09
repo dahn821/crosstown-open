@@ -8,9 +8,11 @@ struct RouteDetail: View {
     @State var isSaved: Bool
     let onSave: () -> Void
     let onRefresh: () async -> Void
+    let apiBaseURLString: String
     @State private var walkthrough = false
     @State private var refreshing = false
     @State private var highlightedExit: StationEntrance?
+    @State private var busLeg: RouteLeg?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -63,7 +65,11 @@ struct RouteDetail: View {
                 }.controlSize(.large).padding(.horizontal, 18).padding(.vertical, 8)
                     .frame(maxWidth: .infinity).background(.regularMaterial)
             }
-        }.sheet(isPresented: $walkthrough) { TripWalkthrough(route: route) }.presentationDragIndicator(.visible)
+        }.sheet(isPresented: $walkthrough) { TripWalkthrough(route: route) }
+            .sheet(item: $busLeg) { leg in
+                BusCorridorView(apiBaseURLString: apiBaseURLString, line: leg.line ?? "", fromStop: leg.boardStopId,
+                                toStop: leg.alightStopId, near: leg.from.coordinate, returnToTrip: true)
+            }.presentationDragIndicator(.visible)
     }
 
     private var summary: some View {
@@ -164,6 +170,10 @@ struct RouteDetail: View {
         Text((leg.realtime == true ? "Live departure" : "Scheduled departure")
              + (leg.waitingMinutes >= 1 ? " · \(leg.waitingMinutes.minuteText) min wait" : ""))
             .font(.caption).foregroundStyle(leg.realtime == true ? Theme.green : Theme.secondary)
+        if leg.mode == .bus {
+            Button { busLeg = leg } label: { Label("Live buses on this stretch", systemImage: "bus.fill").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading) }
+                .buttonStyle(.bordered).tint(Theme.blue)
+        }
         if let guidance = leg.stationGuidance {
             Text("Follow signs for " + guidance.boarding + ".").font(.subheadline)
             if let car = guidance.carPosition {

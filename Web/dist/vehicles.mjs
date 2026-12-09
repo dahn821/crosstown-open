@@ -10,7 +10,7 @@ export function attachVehicleMap({map,L,api,getRoute,onSelect,onSnapshot=()=>{},
   control.innerHTML=`<button class="vehicle-layer-title" aria-expanded="false">${icon('activity')} Live vehicles <span>⌄</span></button><div class="vehicle-layer-options" hidden><label><input type="checkbox" name="bus">Bus GPS</label><label><input type="checkbox" name="subway">Train station reports and estimates</label><label><input type="checkbox" name="routeOnly">Selected route lines</label><p>Tap a vehicle to follow its upcoming stops.</p></div><p class="vehicle-map-status" role="status">Off</p><button class="vehicle-expand" hidden>Expand live map</button>`;
   document.querySelector('#app').append(control);
   const status=control.querySelector('.vehicle-map-status'),options=control.querySelector('.vehicle-layer-options'),title=control.querySelector('.vehicle-layer-title');
-  let controller,requestID=0,moveTimer,snapshot,suspended=false,view='directions',line='',lastQuery='',requestedAt=0;
+  let controller,requestID=0,moveTimer,snapshot,suspended=false,view='directions',line='',busCorridor=null,lastQuery='',requestedAt=0;
   let stationTrains=new Map(),reports=[],selectedTrip=null,trackingReport=null;
   let motionFrame=0,lastFrame=0;
   const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
@@ -19,7 +19,7 @@ export function attachVehicleMap({map,L,api,getRoute,onSelect,onSnapshot=()=>{},
     controller?.abort();controller=null;requestID++;snapshot=null;lastQuery='';reports=[];layer.clearLayers();markers.clear();
   }
   function markerIcon(vehicle){
-    const gps=vehicle.accuracy==='gps',compact=map.getZoom()<15,heading=vehicle.bearing==null?'':`<span class="vehicle-heading" aria-hidden="true" style="transform:rotate(${Number(vehicle.bearing)}deg)"><svg viewBox="0 0 16 16"><path d="M8 1 14 14 8 11 2 14Z"/></svg></span>`;
+    const gps=vehicle.accuracy==='gps',compact=map.getZoom()<15&&!busCorridor,heading=vehicle.bearing==null?'':`<span class="vehicle-heading" aria-hidden="true" style="transform:rotate(${Number(vehicle.bearing)}deg)"><svg viewBox="0 0 16 16"><path d="M8 1 14 14 8 11 2 14Z"/></svg></span>`;
     const dueCount=vehicle.group?vehicle.group.filter(v=>v.due).length:Number(Boolean(vehicle.due));
     const namedCount=vehicle.group?.length||1;
     const count=dueCount||namedCount;
@@ -64,7 +64,7 @@ export function attachVehicleMap({map,L,api,getRoute,onSelect,onSnapshot=()=>{},
         if(vehicle.accuracy==='reported-stop')cell=`station/${latitude.toFixed(5)}/${longitude.toFixed(5)}`;
       }else if(map.getZoom()<15){
         const p=map.latLngToContainerPoint([latitude,longitude]);
-        cell=`bus/${Math.floor(p.x/35)}/${Math.floor(p.y/35)}`;
+        cell=`bus/${busCorridor?vehicle.line+'/':''}${Math.floor(p.x/35)}/${Math.floor(p.y/35)}`;
       }
       if(!cells.has(cell))cells.set(cell,[]);
       cells.get(cell).push(vehicle);
@@ -142,9 +142,12 @@ export function attachVehicleMap({map,L,api,getRoute,onSelect,onSnapshot=()=>{},
     const b=map.getBounds(),params=new URLSearchParams({bbox:[b.getWest(),b.getSouth(),b.getEast(),b.getNorth()].map(bound=>bound.toFixed(5)).join(','),modes:modes.join(',')});
     const route=getRoute(),lines=[...new Set(route?.legs.map(l=>l.line).filter(Boolean)||[])];
     const routeOnly=control.querySelector('[name="routeOnly"]');routeOnly.disabled=!lines.length;
-    if(view==='subway'||view==='bus'&&line)params.set('network','1');
+    if(view==='subway'||view==='bus'&&line&&!busCorridor)params.set('network','1');
     if(view==='subway')for(const [key,value] of Object.entries(getSubwayBoard()??{}))params.set(key,value);
-    if(view!=='directions'&&line)params.set('lines',line);
+    if(view==='bus'&&busCorridor?.length){
+      params.set('lines',busCorridor.map(item=>item.line).join(','));
+      params.set('busDirections',busCorridor.flatMap(item=>item.directionIds.map(direction=>item.line+':'+direction)).join(','));
+    }else if(view!=='directions'&&line)params.set('lines',line);
     else if(view==='directions'&&routeOnly.checked&&lines.length)params.set('lines',lines.join(','));
     const query=params.toString(),now=Date.now();
     if(query===lastQuery&&(controller||now-requestedAt<1500))return;
@@ -168,11 +171,16 @@ export function attachVehicleMap({map,L,api,getRoute,onSelect,onSnapshot=()=>{},
   setInterval(refresh,15000);setInterval(render,1000);refresh();
   return {refresh,
     setView(value){
-      view=value;line='';stationTrains.clear();control.hidden=view!=='directions';
+      view=value;line='';busCorridor=null;stationTrains.clear();control.hidden=view!=='directions';
       document.body.classList.remove('vehicle-explore');control.querySelector('.vehicle-expand').textContent='Expand live map';
       clear();refresh();
     },
-    setLine(value){line=value;clear();refresh();},
+    setLine(value){line=value;busCorridor=null;clear();refresh();},
+    setBusCorridor(value){
+      const next=value.map(({line,directionIds})=>({line,directionIds}));
+      if(JSON.stringify(next)===JSON.stringify(busCorridor))return;
+      busCorridor=next;clear();refresh();
+    },
     setStationPredictions(rows){
       stationTrains=new Map();
       for(const row of rows){

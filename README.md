@@ -11,6 +11,8 @@ Crosstown combines New York City subway, bus, walking, and biking directions. Th
 
 Run `npm test` for backend and web tests and `swift test --package-path Core` for the native core tests.
 
+For an always-on NYC router that avoids the shared provider, see [dedicated routing deployment and measured limits](RESIDENT.md). This is a prepared Docker deployment, separate from the current Netlify site.
+
 ## Routing and data
 
 The hosted app sends trip coordinates, timing, and mode settings to [Transitous](https://transitous.org/sources/) for street routes and transit candidates. Crosstown checks reachable transit legs against current MTA stop predictions, checks Citi Bike pickup bikes and return docks, filters by the user's limits, and ranks the remaining options. It searches a bounded set of routes. Use Refresh to request a new plan. Live vehicle markers and nearby departures are fetched independently. Bus markers use reported GPS. Subway markers use reported stations or next stops.
@@ -24,6 +26,8 @@ Route options appear as each mode finishes, with **Best so far** while compariso
 All map views show the device's current location after location permission is granted. Choosing a different trip origin does not move that indicator. Subway details include station direction signs and tappable entrance or exit locations from the [MTA 2024 entrance and exit inventory](https://data.ny.gov/Transportation/MTA-Subway-Entrances-and-Exits-2024/i9wp-a4ja). Where station geometry permits, front, middle, or rear recommendations are labeled estimates. This inventory does not verify platform stair connections, exact car numbers, accessibility, or temporary closures. Follow station signs. Refresh the bundled entrance inventory with `node scripts/refresh-station-entrances.mjs`.
 
 Use the separate **Subway**, **Bus**, and **Bike** map tabs to explore current service. Drag the Subway or Bus map beneath its center marker to update the four nearest stops. Tap a stop card to switch its arrival board. Subway uses MTA trip shapes matched to current stop reports, plus MTA route colors and station signage. Bus shows live GPS and Bus Time arrivals. Bike maps the Citi Bike dock network with live counts. In directions, annual Citi Bike members may see an eligible low-assist option for a long bike-only ride. Bike pace settings are stored on the device.
+
+Select a bus line, or open a suggested bus leg's **Live buses on this stretch**, to view lines sharing that directional corridor. For Madison Avenue from Midtown to the Upper East Side, this can include M1, M2, M3, and M4. Each line keeps its own number, GPS markers, boarding stop, and live countdowns. Use **All** or a line chip to filter the map. A related line can board at a different stop; the app labels that difference. Matching requires an actual ordered GTFS path and permitted boarding/alighting. A bus countdown is included only when its reported trip reaches the selected destination stop. Main directions starts with live vehicles off.
 
 The community deployment uses Transitous only for noncommercial, light use under its [API policy](https://transitous.org/api/). For other deployments or commercial use, arrange your own routing provider. Report issues through this repository.
 

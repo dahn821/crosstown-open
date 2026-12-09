@@ -1,0 +1,39 @@
+services:
+  motis:
+    image: ghcr.io/motis-project/motis:2.11.4@sha256:594eff881d4319549387563a28dffb2ac48650df5422325a44a6c2f69f79e9b9
+    command: ["/motis", "server", "-d", "/data"]
+    restart: unless-stopped
+    volumes:
+      - ${CROSSTOWN_ROUTING_GRAPH:?Set the preprocessed NYC graph directory}:/data:ro
+      - ${CROSSTOWN_ROUTING_INPUT:?Set the NYC OSM and GTFS input directory}:/input:ro
+      - ./motis-server.yml:/data/config.yml:ro
+    mem_limit: 384m
+    cpus: 1
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.resident
+    restart: unless-stopped
+    depends_on: [motis]
+    environment:
+      CROSSTOWN_ROUTING_URL: http://motis:9072/api/v6/plan
+      CROSSTOWN_PUBLIC_URL: ${CROSSTOWN_PUBLIC_URL:-http://localhost:4181}
+      MTA_BUS_TIME_KEY: ${MTA_BUS_TIME_KEY:-}
+    ports: ["127.0.0.1:${CROSSTOWN_RESIDENT_PORT:-4181}:4173"]
+    mem_limit: 384m
+    cpus: 1
+  https:
+    image: caddy:2-alpine
+    profiles: [https]
+    restart: unless-stopped
+    depends_on: [api]
+    ports: ["80:80", "443:443"]
+    environment:
+      CROSSTOWN_HOSTNAME: ${CROSSTOWN_HOSTNAME:-localhost}
+    volumes:
+      - ./Caddyfile.resident:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+volumes:
+  caddy_data:
+  caddy_config:

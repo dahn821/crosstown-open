@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import {walkingSpeed} from './walking.mjs';
 import {classicCyclingSpeed,rentalLeg} from './citi-bike.mjs';
 
-const endpoint='https://api.transitous.org/api/v6/plan';
+export const communityRoutingURL='https://api.transitous.org/api/v6/plan';
 const meters=(a,b)=>Math.hypot((a.latitude-b.latitude)*111200,(a.longitude-b.longitude)*84200);
 export function decodeGeometry(value,precision=6){
   const points=[];let offset=0,latitude=0,longitude=0;
@@ -34,8 +34,10 @@ export function transitousItinerary(itinerary){
   return legs.length?{legs}:null;
 }
 
-export function createTransitousSearch(store,{fetcher=fetch,cache=new Map(),beforeRequest=async()=>{},runRequest=task=>task(),onRateLimit=()=>{},contact='https://github.com/dahn821/crosstown-open',leaveNow=true,now=Date.now,deadline}={}){
-  const pending=new Map(),metrics={requests:0,cacheHits:0};
+export function createTransitousSearch(store,{fetcher=fetch,cache=new Map(),beforeRequest=async()=>{},runRequest=task=>task(),onRateLimit=()=>{},contact='https://github.com/dahn821/crosstown-open',leaveNow=true,now=Date.now,deadline,routingURL=communityRoutingURL}={}){
+  const endpoint=new URL(routingURL);
+  if(!['http:','https:'].includes(endpoint.protocol)||endpoint.username||endpoint.password||endpoint.search||endpoint.hash)throw Error('Choose a routing URL without credentials, query parameters, or a fragment.');
+  const pending=new Map(),metrics={requests:0,failedRequests:0,cacheHits:0,providerMilliseconds:0,maxProviderMilliseconds:0,queueMilliseconds:0};
   const point=input=>{
     if(input.location.coordinate)return input.location.coordinate;
     const id=input.location.stopLocation?.stopLocationId?.split(':').at(-1),stop=store.tripIndex.stops?.[id];
@@ -63,7 +65,9 @@ export function createTransitousSearch(store,{fetcher=fetch,cache=new Map(),befo
     const key=crypto.createHash('sha256').update(JSON.stringify(cacheParameters)).digest('hex'),cached=await cache.get(key);
     if(cached&&cached.until>now()){metrics.cacheHits++;return cached.routes;}
     if(pending.has(key))return pending.get(key);
+    const queuedAt=performance.now();
     const task=runRequest(async()=>{
+      metrics.queueMilliseconds+=performance.now()-queuedAt;
       deadline?.throwIfAborted();
       await beforeRequest(deadline);
       deadline?.throwIfAborted();
@@ -71,6 +75,7 @@ export function createTransitousSearch(store,{fetcher=fetch,cache=new Map(),befo
       const url=new URL(endpoint);url.search=new URLSearchParams(parameters).toString();
       const timeout=AbortSignal.timeout(7500);
       const signal=deadline?AbortSignal.any([timeout,deadline]):timeout;
+      const started=performance.now();
       const response=await fetcher(url,{headers:{'User-Agent':`Crosstown/0.3 (${contact})`},redirect:'error',signal});
       if(response.status===429){
         onRateLimit(response.headers.get('Retry-After'));
@@ -78,11 +83,14 @@ export function createTransitousSearch(store,{fetcher=fetch,cache=new Map(),befo
       }
       if(!response.ok)throw Error(`Community routing is unavailable (HTTP ${response.status}). Please try again.`);
       const data=await response.json(),list=modes.directOnly?data.direct:data.itineraries;
+      const milliseconds=performance.now()-started;
+      metrics.providerMilliseconds+=milliseconds;
+      metrics.maxProviderMilliseconds=Math.max(metrics.maxProviderMilliseconds,milliseconds);
       if(!Array.isArray(list))throw Error('The community router returned an invalid result.');
       const routes=list.map(transitousItinerary).filter(Boolean);
       if(cache.size>=150)cache.delete(cache.keys().next().value);
       await cache.set(key,{routes,until:now()+(streetOnly||leaveNow&&preferences.requireLiveTransit?900000:60000)});return routes;
-    },deadline).finally(()=>pending.delete(key));pending.set(key,task);return task;
+    },deadline).catch(error=>{metrics.failedRequests++;throw error;}).finally(()=>pending.delete(key));pending.set(key,task);return task;
   }
   async function rental(origin,destination,preferences,instant){
     if(store.status().bikes.stale)return [];

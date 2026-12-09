@@ -29,6 +29,14 @@ export function vehicleQuery(params){
   if(!modes.length||modes.some(m=>!['bus','subway'].includes(m)))throw error('Choose bus or subway map layers.');
   const lines=(params.get('lines')||'').split(',').map(s=>s.trim()).filter(Boolean);
   if(lines.length>40||lines.some(l=>l.length>30||!/^[a-z0-9+ -]+$/i.test(l)))throw error('Choose valid transit lines.');
+  const busDirections=new Map();
+  for(const item of (params.get('busDirections')||'').split(',').filter(Boolean)){
+    const parts=item.match(/^([a-z0-9+ -]{1,30}):([01])$/i);
+    if(!parts||busDirections.size>=40)throw error('Choose valid bus directions.');
+    const key=busID(parts[1]);
+    if(!busDirections.has(key))busDirections.set(key,new Set());
+    busDirections.get(key).add(Number(parts[2]));
+  }
   let board;
   if(params.has('lat')||params.has('lon')){
     const latitude=Number(params.get('lat')),longitude=Number(params.get('lon')),stop=params.get('stop');
@@ -36,7 +44,7 @@ export function vehicleQuery(params){
       !Number.isFinite(latitude)||!Number.isFinite(longitude)||stop?.length>100)throw error('Choose a valid subway board location.');
     board={coordinate:{latitude,longitude},stop,line:lines.length===1?lines[0]:undefined};
   }
-  return {bounds,modes,lines,board,network:params.get('network')==='1'&&(modes.includes('subway')||(modes.includes('bus')&&lines.length===1))};
+  return {bounds,modes,lines,board,busDirections,network:params.get('network')==='1'&&(modes.includes('subway')||(modes.includes('bus')&&lines.length===1))};
 }
 function subwayNetwork(updates,store,lines,bounds,segments,stations,missing){
   const index=store.tripIndex,catalog=store.subwayCatalog;
@@ -81,7 +89,7 @@ export function reportedPosition(store,mode,vehicle,measured){
     stopId,stopName:stop.name,reportedAt,status:stopped?`Reported at ${stop.name}`:`Heading toward ${stop.name}`};
 }
 
-export function vehicleSnapshot(store,{bounds=nyc,modes=['bus','subway'],lines=[],now=Date.now(),network=false}={}){
+export function vehicleSnapshot(store,{bounds=nyc,modes=['bus','subway'],lines=[],busDirections=new Map(),now=Date.now(),network=false}={}){
   const availableLines=new Set(modes.includes('subway')?Object.keys(lineFeeds):[]);
   if(modes.includes('bus')&&store.busKey&&!store.freshness('bus').stale){
     for(const entity of store.entries.get('bus')?.message?.entity||[]){
@@ -111,6 +119,9 @@ export function vehicleSnapshot(store,{bounds=nyc,modes=['bus','subway'],lines=[
       const measured=positionReportTime(v,now);
       if(measured==null)continue;
       const update=match?.tripUpdate,ref=trackingId(predictionFeed,update?.trip||trip);
+      const directionId=Object.hasOwn(trip,'directionId')?trip.directionId:
+        update?.trip&&Object.hasOwn(update.trip,'directionId')?update.trip.directionId:undefined;
+      if(mode==='bus'&&busDirections.has(busID(line))&&!busDirections.get(busID(line)).has(directionId==null?-1:number(directionId)))continue;
       const train=mode==='subway'&&liveTrain(store,feed,ref,now);
       const positionReport=reportedPosition(store,mode,train?.vehicle||v,train?.observedAt??measured);
       if(!positionReport)continue;
@@ -119,7 +130,7 @@ export function vehicleSnapshot(store,{bounds=nyc,modes=['bus','subway'],lines=[
       if(!marker||!inside(marker.coordinate))continue;
       const id=[feed,v.vehicle?.id||trip.tripId||entity.id,trip.startDate||''].join('|');
       const direction=vehicleDirection(v,mode==='subway'?update:null,store.tripIndex.stops);
-      const row={id,mode,line,trackingId:ref,...marker,nextStop,motion,positionReport,...direction,
+      const row={id,mode,line,directionId,trackingId:ref,...marker,nextStop,motion,positionReport,...direction,
         bearing:bearing??direction.bearing,bearingSource:bearing==null?direction.bearingSource:'estimated-track',
         reportedAtSeconds:Date.parse(marker.reportedAt)/1000,sourceTimestamp:iso(entry.sourceTimestamp),
         routeColor:mode==='subway'?store.tripIndex.routes?.[line]?.route_color||null:null,
