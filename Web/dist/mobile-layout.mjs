@@ -60,7 +60,7 @@ export function attachMobileLayout({map,onFit}){
   }
   grip.addEventListener('pointerup',endDrag);
   grip.addEventListener('pointercancel',()=>{drag=null;setSnap(snap);});
-  map.on('dragstart',()=>{if(media.matches&&card.dataset.content!=='navigation')setSnap('peek');});
+  map.on('dragstart quickzoomstart',()=>{if(media.matches&&card.dataset.content!=='navigation')setSnap('peek');});
   new ResizeObserver(()=>{
     document.documentElement.style.setProperty('--results-height',card.getBoundingClientRect().height+'px');
   }).observe(card);

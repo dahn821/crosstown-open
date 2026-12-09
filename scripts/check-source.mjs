@@ -13,6 +13,7 @@ const required = [
   'Web/dist/app.mjs',
   'Web/dist/route-search.mjs',
   'Web/dist/location-map.mjs',
+  'Web/dist/map-gestures.mjs',
   'Web/dist/journey.css',
   'Web/dist/journey-navigation.mjs',
   'Web/dist/live-navigation.mjs',

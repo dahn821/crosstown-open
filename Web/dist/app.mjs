@@ -12,6 +12,7 @@ import {departureOptions,resolveDeparture,canChooseDeparture} from './transit-ch
 import {createLiveNavigation} from './live-navigation.mjs';
 import {searchRoutes} from './route-search.mjs';
 import {attachLocationMap} from './location-map.mjs';
+import {attachMapGestures} from './map-gestures.mjs';
 const $=(s,root=document)=>root.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const mins=n=>Math.ceil(n),money=c=>c===0?'Included':new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(c/100),clock=s=>s?new Date(s).toLocaleTimeString('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'2-digit'}):'—';
 const state={origin:null,destination:null,location:{status:'idle'},preferences:defaults(),response:null,earlyRoute:null,selected:0,loading:false,error:null,health:null,places:[],landmarks:[],saved:[],favoritePlaces:[],modal:null,journey:null,timing:{mode:'now',time:null},travelMode:'all',mainView:'directions'};
@@ -129,7 +130,8 @@ function renderRoutes(){
 }
 function initMap(){
  const start=state.origin?.coordinate;
- map=L.map('map',{zoomControl:false,attributionControl:true,minZoom:9,maxZoom:19}).setView(start?[start.latitude,start.longitude]:[40.768,-73.974],start?15:13);
+ map=L.map('map',{zoomControl:false,attributionControl:true,minZoom:9,maxZoom:19,zoomSnap:0}).setView(start?[start.latitude,start.longitude]:[40.768,-73.974],start?15:13);
+ attachMapGestures({map});
  let fallbackStarted=false;
  const fallback=()=>{if(fallbackStarted)return;fallbackStarted=true;L.tileLayer('/tiles/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).on('load',()=>$('#map').dataset.ready='raster').addTo(map);};
  void import('./vendor/maplibre-leaflet/leaflet-maplibre-gl.mjs').then(({maplibreGL})=>{
@@ -159,7 +161,7 @@ function initMap(){
    liveExplore.setTracking(Boolean(id));vehicleMap.setSelectedTrip(id);
  }});
  mobileLayout=attachMobileLayout({map,onFit:()=>drawRoute()});
- map.on('dragstart',()=>{
+ map.on('dragstart quickzoomstart',()=>{
   if(!state.journey?.navigator)return;
   state.journey.following=false;
   $('[data-action="nav-follow"]').setAttribute('aria-pressed','false');
