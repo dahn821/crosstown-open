@@ -81,3 +81,21 @@ test('an unavailable quick fix does not abort a still-running GPS fix',async()=>
  const geolocation=sensor(),lookup=createCurrentLocationLookup({geolocation,onUpdate:()=>{}}),pending=lookup.request();
  geolocation.calls[0].failure({code:2});geolocation.calls[1].success(fix());assert.equal(await pending,true);
 });
+
+test('the map keeps receiving device fixes after choosing a manual trip origin',async()=>{
+ const geolocation=sensor(),received=[];
+ let update,cleared;
+ geolocation.watchPosition=success=>{update=success;return 11;};
+ geolocation.clearWatch=id=>{cleared=id;};
+ const source=createLocationSource({geolocation});
+ const unsubscribe=source.subscribe(position=>received.push(position));
+ const pending=source.get();
+ geolocation.calls[0].success(fix());
+ await pending;
+ const next=fix({coords:{latitude:40.79,longitude:-73.95,accuracy:10}});
+ update(next);
+ assert.equal(received.at(-1).coords.latitude,40.79);
+ assert.equal(source.cached().coordinate.latitude,40.79);
+ unsubscribe();
+ assert.equal(cleared,11);
+});

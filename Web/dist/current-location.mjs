@@ -33,15 +33,34 @@ function readLocation(geolocation,secure,now){
 // Only keep coordinates in memory. Manual address selection can detach from a
 // pending acquisition without letting its eventual result change the origin.
 export function createLocationSource({geolocation,secure=true,now=Date.now}){
- let position=null,inFlight=null;
+ let position=null,inFlight=null,watch=null;
+ const listeners=new Set();
  const cached=()=>usable(position,now())?position:null;
  const place=position=>({id:CURRENT_LOCATION_ID,name:'Current location',neighborhood:'Your device location',coordinate:{latitude:position.coords.latitude,longitude:position.coords.longitude},selectable:true});
+ const publish=value=>{
+  if(!usable(value,now()))return;
+  if(position&&Number(value.timestamp)<Number(position.timestamp))return;
+  position=value;
+  for(const listener of listeners)listener(position);
+ };
+ const track=()=>{
+  if(!secure||watch!=null||!listeners.size||!geolocation?.watchPosition)return;
+  watch=geolocation.watchPosition(publish,()=>{}, {enableHighAccuracy:true,maximumAge:MAX_AGE,timeout:15000});
+ };
  return {
   cached(){const value=cached();return value?place(value):null;},
+  subscribe(listener){
+   listeners.add(listener);
+   if(position)listener(position);
+   if(cached())track();
+   return ()=>{listeners.delete(listener);if(!listeners.size)this.pause();};
+  },
+  resume(){if(cached())track();else if(listeners.size)void this.prefetch();},
+  pause(){if(watch!=null){geolocation.clearWatch(watch);watch=null;}},
   get(){
    const value=cached();if(value)return Promise.resolve(place(value));
    if(inFlight)return inFlight;
-   inFlight=readLocation(geolocation,secure,now).then(value=>{position=value;return place(value);}).finally(()=>{inFlight=null;});
+   inFlight=readLocation(geolocation,secure,now).then(value=>{publish(value);track();return place(value);}).finally(()=>{inFlight=null;});
    return inFlight;
   },
   prefetch(){return this.get().catch(()=>null);}

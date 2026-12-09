@@ -146,19 +146,25 @@ final class AppModel {
         latestSearch = token
         do {
             let client = try client()
-            let hosted = health?.router.mode == "community" || URL(string: server)?.host == "crosstown-nyc.netlify.app"
             let showFirst: (@MainActor @Sendable (Itinerary) -> Void)?
-            if hosted && response == nil {
+            let showProgress: (@MainActor @Sendable (PlanResponse) -> Void)?
+            if response == nil {
                 showFirst = { route in
                     guard !Task.isCancelled, self.request == query, self.apiBaseURLString == server, self.latestSearch == token else { return }
                     self.earlyRoute = route
                 }
+                showProgress = { plan in
+                    guard !Task.isCancelled, self.request == query, self.apiBaseURLString == server, self.latestSearch == token else { return }
+                    self.response = plan
+                    self.earlyRoute = nil
+                }
             } else {
                 showFirst = nil
+                showProgress = nil
             }
             let result = try await client.plan(origin: origin, destination: destination, preferences: query.preferences,
                                                departureOffsetMinutes: query.departureMinute, departureTime: query.departureTime,
-                                               arrivalTime: query.arrivalTime, onPreview: showFirst)
+                                               arrivalTime: query.arrivalTime, onPreview: showFirst, onProgress: showProgress)
             guard !Task.isCancelled, request == query, server == apiBaseURLString, latestSearch == token else { return }
             response = result
             departureSelections = departureSelections.filter { result.alternativeRoutes?[$0.value] != nil }
@@ -166,7 +172,9 @@ final class AppModel {
             if let feeds = result.feedStatus { health?.feeds = feeds }
         } catch {
             guard !Task.isCancelled, request == query, server == apiBaseURLString, latestSearch == token else { return }
-            response = nil; self.error = error.localizedDescription
+            if response?.searchComplete == false {
+                response?.searchComplete = true; response?.partialSearch = true
+            } else { response = nil; self.error = error.localizedDescription }
         }
         earlyRoute = nil; loading = false
     }

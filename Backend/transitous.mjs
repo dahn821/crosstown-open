@@ -34,7 +34,7 @@ export function transitousItinerary(itinerary){
   return legs.length?{legs}:null;
 }
 
-export function createTransitousSearch(store,{fetcher=fetch,cache=new Map(),beforeRequest=async()=>{},onRateLimit=()=>{},contact='https://github.com/dahn821/crosstown-open',leaveNow=true,now=Date.now,deadline}={}){
+export function createTransitousSearch(store,{fetcher=fetch,cache=new Map(),beforeRequest=async()=>{},runRequest=task=>task(),onRateLimit=()=>{},contact='https://github.com/dahn821/crosstown-open',leaveNow=true,now=Date.now,deadline}={}){
   const pending=new Map(),metrics={requests:0,cacheHits:0};
   const point=input=>{
     if(input.location.coordinate)return input.location.coordinate;
@@ -63,7 +63,7 @@ export function createTransitousSearch(store,{fetcher=fetch,cache=new Map(),befo
     const key=crypto.createHash('sha256').update(JSON.stringify(cacheParameters)).digest('hex'),cached=await cache.get(key);
     if(cached&&cached.until>now()){metrics.cacheHits++;return cached.routes;}
     if(pending.has(key))return pending.get(key);
-    const task=(async()=>{
+    const task=runRequest(async()=>{
       deadline?.throwIfAborted();
       await beforeRequest(deadline);
       deadline?.throwIfAborted();
@@ -82,7 +82,7 @@ export function createTransitousSearch(store,{fetcher=fetch,cache=new Map(),befo
       const routes=list.map(transitousItinerary).filter(Boolean);
       if(cache.size>=150)cache.delete(cache.keys().next().value);
       await cache.set(key,{routes,until:now()+(streetOnly||leaveNow&&preferences.requireLiveTransit?900000:60000)});return routes;
-    })().finally(()=>pending.delete(key));pending.set(key,task);return task;
+    },deadline).finally(()=>pending.delete(key));pending.set(key,task);return task;
   }
   async function rental(origin,destination,preferences,instant){
     if(store.status().bikes.stale)return [];

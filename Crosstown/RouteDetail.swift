@@ -10,12 +10,14 @@ struct RouteDetail: View {
     let onRefresh: () async -> Void
     @State private var walkthrough = false
     @State private var refreshing = false
+    @State private var highlightedExit: StationEntrance?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                JourneyMap(route: route, origin: route.legs.first?.from, destination: route.legs.last?.to)
+                JourneyMap(route: route, origin: route.legs.first?.from, destination: route.legs.last?.to,
+                           highlightedExit: highlightedExit)
                     .frame(height: 190)
                     .accessibilityLabel("Map of the selected route")
                 ScrollView {
@@ -154,6 +156,7 @@ struct RouteDetail: View {
     @ViewBuilder private func transitLeg(_ leg: RouteLeg, at index: Int) -> some View {
         let runtime = max(0, leg.duration - leg.waitingMinutes).minuteText + " min ride"
         timelineStop("Board at", name: leg.from.name, timestamp: leg.departureTime)
+        if let entry = leg.stationGuidance?.entry { entranceButton(entry, label: "Suggested street entrance") }
         HStack(spacing: 6) {
             if let line = leg.line { serviceBadge(leg, line: line) }
             Text(leg.headsign.map { "Toward \($0)" } ?? runtime).font(.subheadline)
@@ -161,6 +164,25 @@ struct RouteDetail: View {
         Text((leg.realtime == true ? "Live departure" : "Scheduled departure")
              + (leg.waitingMinutes >= 1 ? " · \(leg.waitingMinutes.minuteText) min wait" : ""))
             .font(.caption).foregroundStyle(leg.realtime == true ? Theme.green : Theme.secondary)
+        if let guidance = leg.stationGuidance {
+            Text("Follow signs for " + guidance.boarding + ".").font(.subheadline)
+            if let car = guidance.carPosition {
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(car.instruction).font(.subheadline.weight(.semibold))
+                    HStack(spacing: 4) {
+                        ForEach(["rear", "middle", "front"], id: \.self) { section in
+                            Text(section.capitalized).font(.caption)
+                                .padding(.horizontal, 9).padding(.vertical, 5)
+                                .background(section == car.section ? Theme.blue : Color.gray.opacity(0.1), in: .rect(cornerRadius: 4))
+                                .foregroundStyle(section == car.section ? .white : Theme.ink)
+                        }
+                        Image(systemName: "arrow.right").font(.caption)
+                    }
+                    Text(car.detail).font(.caption).foregroundStyle(Theme.secondary)
+                }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.canvas, in: .rect(cornerRadius: 10))
+            }
+        }
         if leg.mode == .subway {
             let options = departures(for: index)
             if !options.isEmpty {
@@ -195,6 +217,28 @@ struct RouteDetail: View {
             }
         }
         timelineStop("Get off at", name: leg.to.name, timestamp: leg.arrivalTime)
+        if let guidance = leg.stationGuidance {
+            if let transfer = guidance.transfer { Text(transfer).font(.subheadline) }
+            if let exit = guidance.exit {
+                entranceButton(exit, label: "Suggested street exit")
+                Text(guidance.note).font(.caption).foregroundStyle(Theme.secondary)
+            }
+        }
+    }
+
+    private func entranceButton(_ entrance: StationEntrance, label: String) -> some View {
+        Button { highlightedExit = entrance } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "stairs")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(label).font(.caption)
+                    Text(entrance.name).font(.subheadline.weight(.semibold))
+                }
+                Spacer()
+                Image(systemName: "map").font(.caption)
+            }.padding(10).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .background(Theme.green.opacity(0.08), in: .rect(cornerRadius: 10))
+        }.buttonStyle(.plain)
     }
 
     @ViewBuilder private func streetLeg(_ leg: RouteLeg) -> some View {
@@ -258,6 +302,12 @@ struct TripWalkthrough: View {
                 let leg = route.legs[index]
                 Image(systemName: leg.mode.symbol).font(.system(size: 65)).foregroundStyle(Theme.mode(leg.mode))
                 Text(leg.instruction).font(.system(size: 32, weight: .semibold)).tracking(-1)
+                if let guide = leg.stationGuidance {
+                    Text(guide.boarding).font(.subheadline.weight(.semibold))
+                    if let car = guide.carPosition { Text(car.instruction).font(.subheadline) }
+                    if let transfer = guide.transfer { Text(transfer).font(.subheadline) }
+                    if let exit = guide.exit { Text("Suggested street exit · " + exit.name).font(.subheadline) }
+                }
                 Text("\(leg.duration.minuteText) min · Leg \(index + 1) of \(route.legs.count)").foregroundStyle(Theme.secondary)
                 if leg.setupMinutes > 0 { Text("Check live bikes and return docks before you set off.").font(.subheadline) }
             } else {

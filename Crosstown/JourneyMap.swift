@@ -14,6 +14,7 @@ struct JourneyMap: View {
     var boardLocation: Coordinate? = nil
     var boardStop: String? = nil
     var refreshRequest = 0
+    var highlightedExit: StationEntrance? = nil
     var highlightedStations: Set<String> = []
     var stationPredictions: [TransitDeparture] = []
     var onCenterChange: ((Coordinate) -> Void)? = nil
@@ -50,6 +51,11 @@ struct JourneyMap: View {
         let r = region
         return [r.center.longitude - r.span.longitudeDelta / 2, r.center.latitude - r.span.latitudeDelta / 2, r.center.longitude + r.span.longitudeDelta / 2, r.center.latitude + r.span.latitudeDelta / 2]
     }
+    private var entrances: [StationEntrance] {
+        var seen = Set<String>()
+        return (route?.legs.flatMap { [$0.stationGuidance?.entry, $0.stationGuidance?.exit].compactMap { $0 } } ?? [])
+            .filter { seen.insert($0.id).inserted }
+    }
     private var routeLines: [String] { selectedLine.isEmpty ? [] : [selectedLine] }
     private var vehiclesEnabled: Bool { liveMode != nil || showsLiveVehicles }
     private var queryID: String {
@@ -60,6 +66,13 @@ struct JourneyMap: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: vehiclesEnabled && liveMode != .bus && !reduceMotion ? 0.25 : 1)) { context in
         Map(position: Binding(get: { camera ?? .region(region) }, set: { camera = $0 }), interactionModes: [.pan, .zoom]) {
+            UserAnnotation()
+            ForEach(entrances) { entrance in
+                Annotation(entrance.name, coordinate: CLLocationCoordinate2D(latitude: entrance.coordinate.latitude, longitude: entrance.coordinate.longitude)) {
+                    Image(systemName: "stairs").font(.caption.bold()).foregroundStyle(.white)
+                        .padding(6).background(Theme.green, in: .rect(cornerRadius: 7))
+                }.annotationTitles(.hidden)
+            }
             if let route {
                 ForEach(route.legs) { leg in
                     let coordinates = leg.coordinates.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
@@ -143,6 +156,11 @@ struct JourneyMap: View {
         .onChange(of: origin?.id) { _, _ in camera = nil }
         .onChange(of: destination?.id) { _, _ in camera = nil }
         .onChange(of: route?.choiceId ?? route?.id) { _, _ in camera = nil }
+        .onChange(of: highlightedExit?.id) { _, _ in
+            guard let point = highlightedExit?.coordinate else { return }
+            camera = .region(MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: point.latitude, longitude: point.longitude),
+                                                span: MKCoordinateSpan(latitudeDelta: 0.002, longitudeDelta: 0.002)))
+        }
         .onChange(of: selectedLine) { _, _ in
             snapshot = nil; selectedVehicle = nil; trackedTrip = nil; fittedLine = ""; vehicleError = nil
         }

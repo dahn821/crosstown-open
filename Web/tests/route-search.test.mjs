@@ -26,3 +26,20 @@ test('route search still accepts a regular JSON plan from a local server',async 
   t.mock.method(globalThis,'fetch',async()=>Response.json(plan));
   assert.deepEqual(await searchRoutes({},{onPreview:()=>assert.fail('Unexpected preview')}),plan);
 });
+
+test('mode comparisons reach the UI before the full search completes',async t=>{
+  const encoder=new TextEncoder(),seen=Promise.withResolvers();
+  let stream;
+  const body=new ReadableStream({start(controller){stream=controller;}});
+  t.mock.method(globalThis,'fetch',async(_url,options)=>{
+    assert.match(options.headers.Accept,/application\/x-ndjson/);
+    return new Response(body,{headers:{'Content-Type':'application/x-ndjson'}});
+  });
+  const first={routes:[{id:'walk'}],searchComplete:false},final={routes:[{id:'subway'},{id:'walk'}]};
+  const pending=searchRoutes({},{onProgress:seen.resolve});
+  stream.enqueue(encoder.encode(JSON.stringify({type:'routes',plan:first})+'\n'));
+  assert.deepEqual(await seen.promise,first);
+  stream.enqueue(encoder.encode(JSON.stringify({type:'result',plan:final})+'\n'));
+  stream.close();
+  assert.deepEqual(await pending,final);
+});

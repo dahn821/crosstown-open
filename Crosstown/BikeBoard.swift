@@ -25,6 +25,7 @@ struct BikeBoard: View {
         let selected = snapshot?.stations.first(where: { $0.id == selectedID })
         VStack(spacing: 0) {
             Map(initialPosition: .region(initialRegion), interactionModes: [.pan, .zoom]) {
+                UserAnnotation()
                 ForEach(visible) { station in
                     Annotation(station.name, coordinate: mapPoint(station.coordinate)) {
                         Button { selectedID = station.id } label: {

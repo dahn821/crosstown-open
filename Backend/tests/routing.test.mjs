@@ -5,6 +5,18 @@ import {FeedStore} from '../feeds.mjs';
 const place=(id,latitude=40.75,longitude=-73.99)=>({id,name:id,neighborhood:'NYC',coordinate:{latitude,longitude},selectable:true});
 const request=p=>({...validateRequest({origin:place('A'),destination:place('B',40.78,-73.95),preferences:p}),depart:Date.now()});
 const point=(name,id)=>({name,lat:40.75,lon:-73.99,...(id?{stop:{gtfsId:'nyct:'+id}}:{})});
+test('an incomplete comparison identifies provider HTTP failures without exposing error details',async()=>{
+ const store=new FeedStore({tripIndex:{stops:{},routes:{}}});
+ const searcher=async(from,to,modes)=>{
+  if(modes.transit)throw Error('Community routing is unavailable (HTTP 400). private request details');
+  return [{legs:[{mode:'WALK',duration:60,distance:84,from:point('A'),to:point('B'),coordinates:[{latitude:40.75,longitude:-73.99},{latitude:40.751,longitude:-73.99}]}]}];
+ };
+ const plan=await route({origin:place('A'),destination:place('B',40.751,-73.99),preferences:{modes:['walk','subway']}},store,{searcher});
+ assert(plan.routes.length);
+ assert.equal(plan.partialSearch,true);
+ assert.deepEqual(plan.searchIssues,['provider-http-400']);
+ assert(!JSON.stringify(plan).includes('private request details'));
+});
 test('mixed transit cannot starve independent subway, bus, or walking searches',()=>{
  const families=searchFamilies(defaults(),true);
  const has=mode=>families.some(f=>f.transit?.transit.length===1&&f.transit.transit[0].mode===mode);

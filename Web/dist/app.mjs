@@ -11,6 +11,7 @@ import {deviceLocation} from './location-startup.mjs';
 import {departureOptions,resolveDeparture,canChooseDeparture} from './transit-choices.mjs';
 import {createLiveNavigation} from './live-navigation.mjs';
 import {searchRoutes} from './route-search.mjs';
+import {attachLocationMap} from './location-map.mjs';
 const $=(s,root=document)=>root.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const mins=n=>Math.ceil(n),money=c=>c===0?'Included':new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(c/100),clock=s=>s?new Date(s).toLocaleTimeString('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'2-digit'}):'—';
 const state={origin:null,destination:null,location:{status:'idle'},preferences:defaults(),response:null,earlyRoute:null,selected:0,loading:false,error:null,health:null,places:[],landmarks:[],saved:[],favoritePlaces:[],modal:null,journey:null,timing:{mode:'now',time:null},travelMode:'all',mainView:'directions'};
@@ -70,6 +71,14 @@ async function planTrip({quiet=false}={}){
    if(id!==searchId)return;
    state.earlyRoute=route;
    renderRoutes();
+  },onProgress:quiet?undefined:result=>{
+   if(id!==searchId)return;
+   const previous=currentRoutes()[state.selected]?.id,initial=!state.response;
+   state.response=result;state.earlyRoute=null;
+   state.selected=Math.max(0,currentRoutes().findIndex(route=>route.id===previous));
+   renderRoutes();
+   if(initial&&!state.journey&&state.mainView==='directions')mobileLayout.showRoutes();
+   drawRoute(initial&&!state.journey);
   }});
   if(id!==searchId)return;
   const previous=currentRoutes()[state.selected]?.id;
@@ -78,7 +87,11 @@ async function planTrip({quiet=false}={}){
   state.health={...state.health,router:r.router??state.health?.router,feeds:r.feedStatus};
   state.selected=Math.max(0,currentRoutes().findIndex(x=>x.id===previous));
  }
- catch(e){if(id!==searchId||e.name==='AbortError')return;state.error=e.message;state.response=null;}
+ catch(e){
+  if(id!==searchId||e.name==='AbortError')return;
+  if(state.response?.routes.length){state.response.partialSearch=true;state.response.searchComplete=true;}
+  else{state.error=e.message;state.response=null;}
+ }
  if(id!==searchId)return;state.loading=false;state.earlyRoute=null;$('[data-action="refresh"]').disabled=false;renderRoutes();drawRoute(!quiet&&!state.journey);updateFreshness();
 }
 function renderRoutes(){
@@ -96,7 +109,7 @@ function renderRoutes(){
  const fastest=group=>Math.min(...(state.response?.routeGroups?.[group]||[]).map(route=>route.minutes));
  const walk=fastest('walk'),bike=fastest('bike');
  const comparison=mode==='all'&&!sheltered&&Number.isFinite(walk)&&Number.isFinite(bike)?`Walk ${mins(walk)} min · With bike ${mins(bike)} min` : '';
- context.textContent=state.response?.partialSearch?'Some route searches could not finish. Refresh to compare all options.':sheltered?'Subway and bus trips ranked by estimated time outside.':description[mode]||comparison;
+ context.textContent=state.response?.partialSearch?'Some route searches could not finish. Refresh to compare all options.':state.loading&&state.response?'Comparing more routes…':sheltered?'Subway and bus trips ranked by estimated time outside.':description[mode]||comparison;
  context.hidden=!context.textContent;
  if(!state.origin||!state.destination){const locating=state.location.status==='loading';$('#results-subtitle').textContent=locating?'Finding your current location':!state.origin?'Choose a start to find routes':'Choose a destination';list.innerHTML=`<div class="empty">${icon('locate')}<h3>${locating?'Finding your location…':!state.origin?'Start where you are.':'Where to?'}</h3><p>${esc(state.location.message||(locating?'Allow location access to find routes from where you are.':'Use your current location or choose a starting address.'))}</p>${!locating?'<button class="primary" data-action="current-location">Use current location</button>':''}<button class="text-button" data-place="${state.origin?'destination':'origin'}">Choose ${state.origin?'a destination':'a start'}</button></div>`;return;}
  if(state.loading&&!state.response){
@@ -110,9 +123,9 @@ function renderRoutes(){
   return;
  }
  if(state.error){$('#results-subtitle').textContent='Connection needed';list.innerHTML=`<div class="empty">${icon('activity')}<h3>We couldn’t check this trip.</h3><p>${esc(state.error)}</p><button class="primary" data-action="refresh">Try again ${icon('refresh')}</button><p class="hint">Run the included Crosstown launcher if you’re using the app locally.</p></div>`;return;}
- const routes=currentRoutes();$('#results-subtitle').textContent=routes.length?`${routes.length} routes · best match ${mins(routes[0].minutes)} min · ${labels[state.preferences.priority].toLowerCase()}`:'No connections within your limits';
+ const routes=currentRoutes();$('#results-subtitle').textContent=routes.length?`${routes.length} routes · ${state.loading?'comparing more options':mins(routes[0].minutes)+' min · '+labels[state.preferences.priority].toLowerCase()}`:state.loading?'Checking this travel mode…':'No connections within your limits';
  if(!routes.length){context.hidden=false;context.textContent=mode!=='all'&&!state.preferences.modes.includes(mode)?`${mode==='bike'?'Biking':mode==='subway'?'Subway':mode==='bus'?'Buses':'Walking'} is turned off. Enable it in Make it mine.`:mode==='bus'&&state.preferences.bikeSource==='ownBike'?'Your own bike cannot board a bus. Choose Citi Bike to compare bus connections.':mode==='bus'&&state.preferences.requireLiveTransit&&!state.health?.feeds?.bus?.configured?'Live buses need a Bus Time connection. Connect it in Sources, or explicitly allow schedules.':sheltered?'No subway or bus trip fits these limits.':`No eligible ${mode==='all'?'':mode+' '}route was found within your limits${state.preferences.requireLiveTransit?' and current live reports':''}. Walking limit: ${state.preferences.maxWalkingMinutes} min. Biking limit: ${state.preferences.maxBikingMinutes} min.`;list.innerHTML=`<div class="empty">${icon('sliders')}<h3>A little more room?</h3><p>${sheltered?'Allow a longer walk or check which transit modes and schedules you use.':'No reachable route fits these limits. Try more walking or biking time, another mode, or allow scheduled transit when live predictions are missing.'}</p><button class="primary" data-action="preferences">Adjust my limits</button></div>`;return;}
- list.innerHTML=routes.map((r,i)=>{const ride=r.legs.find(l=>l.mode!=='walk'),subtitle=ride?.mode==='bike'?`Bike to ${ride.to.name}`:ride?.line?`${ride.from.name} → ${ride.to.name}`:'Walk to your destination';return `<button class="route ${i===state.selected?'selected':''}" data-route="${i}" aria-label="${esc(routeTitle(r))}, ${mins(r.minutes)} minutes, ${money(r.fareCents)} estimated, ${mins(r.outdoorMinutes)} minutes outside. Open route."><div class="route-label"><span>${i===0?'BEST MATCH':'ANOTHER WAY'}</span><span class="quality ${r.dataQuality==='scheduled'?'scheduled':''}"><i></i>${r.dataQuality==='scheduled'?'Includes schedules':r.legs.some(l=>l.realtime)?'Live predictions':r.legs.some(l=>l.bikePickup)?'Live dock data':'Time estimate'}</span></div><div class="route-main"><div><div class="route-title">${esc(routeTitle(r))}</div><p class="route-subtitle">${esc(subtitle)}</p></div><div class="duration"><b>${mins(r.minutes)}</b><small>min</small></div></div><div class="mode-strip" aria-hidden="true">${r.legs.map((l,j)=>`${j?'<span class="mode-arrow">›</span>':''}<span class="mode-part">${l.line?lineBadges(l):icon(l.mode)}${mins(l.duration)}</span>`).join('')}</div><div class="route-bottom"><span><strong>${money(r.fareCents)}</strong> est. · ${mins(r.outdoorMinutes)} min outside</span><span>Arrive ${clock(r.arrivalTime)} ${icon('chevron')}</span></div>${i===state.selected?`<p class="route-insight">${esc(r.explanation)}</p>`:''}</button>`;}).join('');
+ list.innerHTML=routes.map((r,i)=>{const ride=r.legs.find(l=>l.mode!=='walk'),subtitle=ride?.mode==='bike'?`Bike to ${ride.to.name}`:ride?.line?`${ride.from.name} → ${ride.to.name}`:'Walk to your destination';return `<button class="route ${i===state.selected?'selected':''}" data-route="${i}" aria-label="${esc(routeTitle(r))}, ${mins(r.minutes)} minutes, ${money(r.fareCents)} estimated, ${mins(r.outdoorMinutes)} minutes outside. Open route."><div class="route-label"><span>${i===0?(state.loading?'BEST SO FAR':'BEST MATCH'):'ANOTHER WAY'}</span><span class="quality ${r.dataQuality==='scheduled'?'scheduled':''}"><i></i>${r.dataQuality==='scheduled'?'Includes schedules':r.legs.some(l=>l.realtime)?'Live predictions':r.legs.some(l=>l.bikePickup)?'Live dock data':'Time estimate'}</span></div><div class="route-main"><div><div class="route-title">${esc(routeTitle(r))}</div><p class="route-subtitle">${esc(subtitle)}</p></div><div class="duration"><b>${mins(r.minutes)}</b><small>min</small></div></div><div class="mode-strip" aria-hidden="true">${r.legs.map((l,j)=>`${j?'<span class="mode-arrow">›</span>':''}<span class="mode-part">${l.line?lineBadges(l):icon(l.mode)}${mins(l.duration)}</span>`).join('')}</div><div class="route-bottom"><span><strong>${money(r.fareCents)}</strong> est. · ${mins(r.outdoorMinutes)} min outside</span><span>Arrive ${clock(r.arrivalTime)} ${icon('chevron')}</span></div>${i===state.selected?`<p class="route-insight">${esc(r.explanation)}</p>`:''}</button>`;}).join('');
 }
 function initMap(){
  const start=state.origin?.coordinate;
@@ -125,6 +138,7 @@ function initMap(){
    gl.getMaplibreMap().on('error',e=>{console.warn('Vector map:',e.error?.message);if(!$('#map').dataset.ready){map.removeLayer(gl);fallback();}});
  }).catch(e=>{console.warn('Vector map:',e.message);fallback();});
  L.control.zoom({position:'bottomright'}).addTo(map);layers=L.featureGroup().addTo(map);
+ attachLocationMap({map,L,source:deviceLocation});
  navigationMarkers=L.layerGroup().addTo(map);
  const selectVehicle=vehicle=>{
    if(state.journey?.navigator)return;
@@ -305,12 +319,24 @@ function journeyLeg(r,leg,index){
  const count=leg.stopCount?leg.stopCount+(leg.stopCount===1?' stop':' stops'):'';
  const stops=leg.intermediateStops?.length?`<details><summary>${count} · ${duration} min ride</summary><ol>${leg.intermediateStops.map(stop=>`<li>${esc(stop.name)}</li>`).join('')}</ol></details>`:
    count?`<p>${count}</p>`:'';
+ const guidance=leg.stationGuidance;
+ const entrance=(kind,label)=>{
+  const point=guidance?.[kind];
+  return point?`<button class="station-exit-choice" data-guidance-map="${index}" data-guidance-kind="${kind}">${icon('pin')}<span><small>${label}</small><strong>${esc(point.name)}</strong></span>${icon('chevron')}</button>`:'';
+ };
+ const section=guidance?.carPosition;
+ const carPosition=section?`<div class="train-position-hint"><strong>${esc(section.instruction)}</strong><div class="train-section" aria-label="${esc(section.section)} of train recommended">${['rear','middle','front'].map(part=>`<span class="${part===section.section?'active':''}">${part}</span>`).join('')}<i aria-hidden="true">→</i></div><small>${esc(section.detail)}</small></div>`:'';
  if(ride)return `<li class="journey-segment transit" style="--leg-color:${legColor(leg)}">${rail}<div class="journey-segment-body">
    <div class="journey-step"><div><small>Board at</small><strong>${esc(leg.from.name)}</strong></div><time datetime="${esc(leg.departureTime)}">${clock(leg.departureTime)}</time></div>
+   ${entrance('entry','Suggested street entrance')}
    <div class="journey-service">${lineBadges({...leg,lineOptions:null})}<span>${leg.headsign?'Toward '+esc(leg.headsign):duration+' min ride'}</span>${fit}</div>
+   ${guidance?`<p class="platform-guidance">Follow signs for ${esc(guidance.boarding)}.</p>${carPosition}`:''}
    <p class="${leg.realtime?'live-note':''}">${leg.realtime?'Live departure':'Scheduled departure'}${leg.waitingMinutes>=1?' · '+mins(leg.waitingMinutes)+' min wait':''}</p>
    ${leg.mode==='subway'?trainChoices(r,index):''}${stops}
    <div class="journey-step journey-exit"><div><small>Get off at</small><strong>${esc(leg.to.name)}</strong></div><time datetime="${esc(leg.arrivalTime)}">${clock(leg.arrivalTime)}</time></div>
+   ${guidance?.transfer?`<p class="platform-guidance">${esc(guidance.transfer)}</p>`:''}
+   ${entrance('exit','Suggested street exit')}
+   ${guidance?.exit?`<small class="station-guidance-note">${esc(guidance.note)}</small>`:''}
    </div></li>`;
  const lowAssist=leg.bikeRideType==='lowAssist';
  const docks=leg.bikePickup?`<p class="live-note">${lowAssist?`0 classic bikes · ${leg.bikePickup.ebikes} e-bikes`:`${leg.bikePickup.classicBikes} classic bikes`} · ${leg.bikeReturn.docks} return docks when checked</p>${lowAssist?'<p>Choose Low Assist at unlock if Citi Bike offers it. Bike counts can change.</p>':''}`:'';
@@ -431,8 +457,10 @@ function navigationCue(update){
   const boarding=phase==='board',prediction=currentRideTime(update,boarding);
   const missed=boarding&&Date.now()-Date.parse(prediction.time)>60000;
   const context=ride?.status==='changed'?'MTA reports a change to this trip.':missed?'This departure may have passed.':`${prediction.label} · ${boarding?'depart':'arrive'} ${clock(prediction.time)}`;
+  const instruction=boarding?[leg.stationGuidance?.boarding,leg.stationGuidance?.carPosition?.instruction].filter(Boolean).join(' · '):
+    leg.stationGuidance?.transfer||(leg.stationGuidance?.exit?'Suggested exit · '+leg.stationGuidance.exit.name:'');
   return {icon:leg.mode,title:boarding?`Board the ${leg.line} at ${leg.from.name}`:`Get off at ${leg.to.name}`,
-   context,confirm:boarding?'I boarded':'I got off',replan:ride?.status==='changed'||missed};
+   context:[instruction,context].filter(Boolean).join(' · '),confirm:boarding?'I boarded':'I got off',replan:ride?.status==='changed'||missed};
  }
  if(offRoute)return {icon:'locate',title:'You’re away from this route',context:'Return to the highlighted path or find a route from here.',confirm:'',replan:true};
  if(update.joining)return {icon:'locate',title:'Join the highlighted path',context:`Start near ${leg.from.name}.`,confirm:'',replan:false};
@@ -599,6 +627,11 @@ document.addEventListener('click',event=>{
  if(b.dataset.removeFavorite!=null){if(updateFavorites(state.favoritePlaces.filter((_,i)=>i!==Number(b.dataset.removeFavorite))))savedTrips();return;}
  if(b.dataset.route!=null){state.selected=Number(b.dataset.route);renderRoutes();detail(currentRoutes()[state.selected],{focus:true,expand:true});return;}
  if(b.dataset.journeyLeg!=null){fitJourneyLeg(Number(b.dataset.journeyLeg));return;}
+ if(b.dataset.guidanceMap!=null){
+  const point=state.journey?.route.legs[Number(b.dataset.guidanceMap)]?.stationGuidance?.[b.dataset.guidanceKind];
+  if(point){mobileLayout.showMap();map.setView([point.coordinate.latitude,point.coordinate.longitude],18);L.popup().setLatLng([point.coordinate.latitude,point.coordinate.longitude]).setContent(esc(point.name)).openOn(map);}
+  return;
+ }
  if(b.dataset.saved!=null){setMainView('directions');currentLocation.cancel();state.location={status:'idle'};const s=state.saved[Number(b.dataset.saved)];state.origin=s.origin;state.destination=s.destination;state.preferences={...defaults(),...s.preferences,...bikePaces(state.preferences)};state.travelMode='all';state.timing={mode:'now',time:null};sheet.close();state.modal=null;if(state.origin.id===CURRENT_LOCATION_ID)useCurrentLocation();else planTrip();return;}
  if(b.dataset.removeSaved!=null){state.saved.splice(Number(b.dataset.removeSaved),1);try{localStorage.setItem('crosstown.saved.v2',JSON.stringify(state.saved));savedTrips();}catch{toast('Couldn’t update saved trips.');}return;}
  switch(b.dataset.action){
@@ -648,6 +681,6 @@ function openLinkedBikePaces(){
 }
 openLinkedBikePaces();
 window.addEventListener('hashchange',openLinkedBikePaces);
-try{const [d,health]=await Promise.all([api('/places'),api('/health?feeds=0')]);state.landmarks=d.places;state.health=health;if(health.router.mode==='community'){app.dataset.hosted='true';map.attributionControl.addAttribution('<a href="https://transitous.org/sources/" target="_blank" rel="noopener">Transitous</a>');}else state.destination??=d.places.find(p=>p.id==='ues')??d.places[1];renderRoutes();if(new URLSearchParams(location.search).get('setup')==='bus-time'&&state.health.localSetupAvailable)busSetup();await planTrip();}catch(e){state.loading=false;state.error=e.message;renderRoutes();}
+try{const [d,health]=await Promise.all([api('/places'),api('/health?feeds=plan')]);state.landmarks=d.places;state.health=health;if(health.router.mode==='community'){app.dataset.hosted='true';map.attributionControl.addAttribution('<a href="https://transitous.org/sources/" target="_blank" rel="noopener">Transitous</a>');}else state.destination??=d.places.find(p=>p.id==='ues')??d.places[1];renderRoutes();if(new URLSearchParams(location.search).get('setup')==='bus-time'&&state.health.localSetupAvailable)busSetup();await planTrip();}catch(e){state.loading=false;state.error=e.message;renderRoutes();}
 setInterval(()=>{updateFreshness();if(document.hidden)return;if(state.mainView==='directions'&&state.health?.router?.ready&&state.health.router.mode!=='community'&&!sheet.open&&!state.journey&&!state.loading&&state.origin)refreshTrip({quiet:true});},30000);
 window.addEventListener('resize',()=>{map?.invalidateSize();drawRoute(false);});

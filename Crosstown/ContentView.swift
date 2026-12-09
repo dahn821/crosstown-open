@@ -211,6 +211,10 @@ struct ContentView: View {
                 }
                 if let error = model.error { ContentUnavailableView("Let’s try again", systemImage: "arrow.clockwise", description: Text(error)) }
                 if model.response != nil {
+                    if model.loading { ProgressView("Comparing more routes…").font(.caption) }
+                    if model.response?.partialSearch == true {
+                        Text("Some route comparisons could not finish. Refresh to check again.").font(.caption).foregroundStyle(Theme.secondary)
+                    }
                     HStack {
                         Text("\(comparedRoutes.count) ways to get there").font(.system(size: 14, weight: .semibold))
                         Spacer()

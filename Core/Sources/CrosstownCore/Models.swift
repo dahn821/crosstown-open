@@ -117,6 +117,29 @@ public struct RouteLeg: Codable, Identifiable, Sendable {
     public var bikePickup: LiveBikeCounts? = nil
     public var bikeReturn: LiveBikeCounts? = nil
     public var steps: [StreetStep]? = nil
+    public var stationGuidance: StationGuidance? = nil
+}
+
+public struct StationEntrance: Codable, Identifiable, Sendable {
+    public var id: String
+    public var name: String
+    public var coordinate: Coordinate
+    public var type: String
+    public var source: String
+}
+
+public struct StationGuidance: Codable, Sendable {
+    public struct CarPosition: Codable, Sendable {
+        public var section: String
+        public var instruction: String
+        public var detail: String
+    }
+    public var boarding: String
+    public var entry: StationEntrance?
+    public var exit: StationEntrance?
+    public var transfer: String?
+    public var carPosition: CarPosition?
+    public var note: String
 }
 
 public struct RouteStop: Codable, Sendable {
@@ -198,6 +221,8 @@ public struct PlanResponse: Codable, Sendable {
     public var generatedAt: String? = nil
     public var warnings: [String]? = nil
     public var feedStatus: LiveFeedStatus? = nil
+    public var searchComplete: Bool? = nil
+    public var partialSearch: Bool? = nil
 }
 
 public struct LiveBikeCounts: Codable, Sendable {

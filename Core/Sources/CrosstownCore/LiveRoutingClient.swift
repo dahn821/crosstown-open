@@ -68,7 +68,7 @@ public actor LiveRoutingClient {
         if let line { components.queryItems?.append(URLQueryItem(name: "line", value: line)) }
         return try await fetch(URLRequest(url: components.url!), as: TransitDepartures.self)
     }
-    public func plan(origin: Place, destination: Place, preferences: RoutePreferences, departureOffsetMinutes: Double = 0, departureTime: Date? = nil, arrivalTime: Date? = nil, onPreview: (@MainActor @Sendable (Itinerary) -> Void)? = nil) async throws -> PlanResponse {
+    public func plan(origin: Place, destination: Place, preferences: RoutePreferences, departureOffsetMinutes: Double = 0, departureTime: Date? = nil, arrivalTime: Date? = nil, onPreview: (@MainActor @Sendable (Itinerary) -> Void)? = nil, onProgress: (@MainActor @Sendable (PlanResponse) -> Void)? = nil) async throws -> PlanResponse {
         struct Request: Encodable { var origin: Place; var destination: Place; var preferences: RoutePreferences; var departureTime: String?; var arrivalTime: String? }
         let departure = departureTime?.ISO8601Format() ?? (departureOffsetMinutes == 0 ? nil : Date().addingTimeInterval(departureOffsetMinutes * 60).ISO8601Format())
         var request = URLRequest(url: endpoint("plan")); request.httpMethod = "POST"
@@ -76,9 +76,9 @@ public actor LiveRoutingClient {
         request.httpBody = try JSONEncoder().encode(Request(origin: origin, destination: destination, preferences: preferences, departureTime: departure, arrivalTime: arrivalTime?.ISO8601Format()))
         let response: PlanResponse
         #if canImport(Darwin)
-        if let onPreview {
+        if onPreview != nil || onProgress != nil {
             request.setValue("application/x-ndjson, application/json", forHTTPHeaderField: "Accept")
-            response = try await streamedPlan(request, onPreview: onPreview)
+            response = try await streamedPlan(request, onPreview: onPreview, onProgress: onProgress)
         } else {
             response = try await fetch(request, as: PlanResponse.self)
         }
@@ -91,7 +91,7 @@ public actor LiveRoutingClient {
         return response
     }
     #if canImport(Darwin)
-    private func streamedPlan(_ request: URLRequest, onPreview: @MainActor @Sendable (Itinerary) -> Void) async throws -> PlanResponse {
+    private func streamedPlan(_ request: URLRequest, onPreview: (@MainActor @Sendable (Itinerary) -> Void)?, onProgress: (@MainActor @Sendable (PlanResponse) -> Void)?) async throws -> PlanResponse {
         struct Event: Decodable {
             let type: String
             let route: Itinerary?
@@ -112,7 +112,9 @@ public actor LiveRoutingClient {
                 let event = try decoder.decode(Event.self, from: Data(line.utf8))
                 switch event.type {
                 case "preview":
-                    if let route = event.route, !route.isSample { await onPreview(route) }
+                    if let route = event.route, !route.isSample { await onPreview?(route) }
+                case "routes":
+                    if let plan = event.plan, !plan.isSample { await onProgress?(plan) }
                 case "result":
                     if let plan = event.plan { return plan }
                 case "error":

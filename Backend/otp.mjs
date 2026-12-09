@@ -6,6 +6,7 @@ import {subwayOptions,predictionSnapshot} from './subway-options.mjs';
 import {classicCyclingSpeed,freshBikeStation,lowAssistPickup,lowAssistTrip,rentalDuration} from './citi-bike.mjs';
 import {createSubwayTransferSearch} from './subway-transfers.mjs';
 import {subwayJourneyPoints} from './subway-shapes.mjs';
+import {addStationGuidance} from './station-guidance.mjs';
 export const OTP_URL=process.env.OTP_URL||'http://127.0.0.1:9090/otp/gtfs/v1';
 export async function graphql(query,variables={},fetcher=fetch){
   const response=await fetcher(OTP_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query,variables}),signal:AbortSignal.timeout(45000)});
@@ -208,9 +209,11 @@ async function bikeConnections(request,store,searcher=search,candidateLimit=8,eg
   const bike=p.bikeSource==='ownBike'?'BICYCLE':'BICYCLE_RENTAL';
   const results=await Promise.allSettled(chosen.map(async c=>{
     const bikeModes=[...(bike==='BICYCLE_RENTAL'?['WALK']:[]),bike];
-    const access=await searcher(toInput(request.origin),stopInput(c.fromId),{direct:egressBike?['WALK']:bikeModes,directOnly:true},p,request.depart);
+    const [access,egress]=await Promise.all([
+      searcher(toInput(request.origin),stopInput(c.fromId),{direct:egressBike?['WALK']:bikeModes,directOnly:true},p,request.depart),
+      searcher(stopInput(c.toId),toInput(request.destination),{direct:egressBike?bikeModes:['WALK'],directOnly:true},p,c.arr)
+    ]);
     const a=egressBike?access[0]:access.find(r=>r.legs.some(l=>l.mode==='BICYCLE'));if(!a)return null;
-    const egress=await searcher(stopInput(c.toId),toInput(request.destination),{direct:egressBike?bikeModes:['WALK'],directOnly:true},p,c.arr);
     const e=egressBike?egress.find(r=>r.legs.some(l=>l.mode==='BICYCLE')):egress[0];if(!e)return null;
     const geometry=subwayJourneyPoints(store,{line:c.line,tripId:c.trip.tripId,stopIds:c.updates.map(call=>call.stopId)});
     const rawPlace=(s,id)=>({name:s.name,lat:s.latitude,lon:s.longitude,stop:{gtfsId:'nyct:'+id}});
@@ -296,12 +299,31 @@ function fasterSubwayTransfers(pairs,request,store){
   return options;
 }
 
-export async function route(input,store,{searcher=search,feedsReady={},onPreview,bikeCandidateLimit=8,rentalTransitFamilies=true,egressBikeConnections=false,lowAssistPickupLimit=4}={}){
+export async function route(input,store,{searcher=search,feedsReady={},onPreview,onProgress,bikeCandidateLimit=8,rentalTransitFamilies=true,egressBikeConnections=false,lowAssistPickupLimit=4}={}){
   const request=validateRequest(input),p=request.preferences,families=searchFamilies(p,Boolean(store.busKey)).filter(m=>rentalTransitFamilies||!JSON.stringify(m.transit||{}).includes('BICYCLE_RENTAL'));
+  const availableRaw=[];
+  let finished=false;
+  const publish=async raws=>{
+    if(finished||!raws.length)return;
+    const modes=new Set(raws.flatMap(raw=>raw.legs.map(leg=>leg.mode)));
+    await Promise.all([modes.has('SUBWAY')&&feedsReady.subway,modes.has('BUS')&&feedsReady.bus,
+      modes.has('BICYCLE')&&feedsReady.bike]);
+    if(finished)return;
+    availableRaw.push(...raws);
+    const snapshot=predictionSnapshot(store);
+    const valid=availableRaw.map(raw=>normalize(raw,request,snapshot)).filter(Boolean);
+    if(!valid.length)return;
+    const routeGroups=compareModes(valid,p),routes=bestRoutes(valid,p);
+    if(!routes.length)return;
+    for(const route of new Set([...routes,...Object.values(routeGroups).flat()]))addStationGuidance(route,store);
+    onProgress?.({routes,routeGroups,alternativeRoutes:{},notice:'Comparing more routes.',isSample:false,
+      searchComplete:false,consideredRoutes:availableRaw.length,generatedAt:new Date().toISOString(),feedStatus:store.status()});
+  };
   const checks=families.map(async modes=>{
     if(modes.direct.includes('BICYCLE_RENTAL'))await feedsReady.bike;
     return searcher(toInput(request.origin),toInput(request.destination),modes,p,request.arriveBy??request.depart,request.arriveBy!=null);
   });
+  if(onProgress)for(const check of checks)void check.then(publish).catch(()=>{});
   if(onPreview){
     let shown=false;
     for(const check of checks)void check.then(async raws=>{
@@ -311,14 +333,16 @@ export async function route(input,store,{searcher=search,feedsReady={},onPreview
       if(shown)return;
       const snapshot=predictionSnapshot(store),available=raws.map(raw=>normalize(raw,request,snapshot)).filter(Boolean);
       const first=bestRoutes(available,p)[0];
-      if(first){shown=true;onPreview(first);}
+      if(first){shown=true;onPreview(addStationGuidance(first,store));}
     }).catch(()=>{});
   }
   const bikeConnectionsDone=Promise.allSettled([false,...(egressBikeConnections?[true]:[])].map(async egress=>{
     if(!p.modes.includes('bike')||!p.modes.includes('subway')||p.maxBikingMinutes===0)return [];
     await Promise.all([feedsReady.subway,feedsReady.bike]);
     if(!rentalTransitFamilies&&p.bikeSource==='citiBike'&&store.status().bikes.stale)return [];
-    return bikeConnections(request,store,searcher,bikeCandidateLimit,egress);
+    const routes=await bikeConnections(request,store,searcher,bikeCandidateLimit,egress);
+    if(onProgress)await publish(routes);
+    return routes;
   }));
   const [results]=await Promise.all([Promise.allSettled(checks),...Object.values(feedsReady)]);
   let raw=results.filter(r=>r.status==='fulfilled').flatMap(r=>r.value);
@@ -333,12 +357,24 @@ export async function route(input,store,{searcher=search,feedsReady={},onPreview
     else errors.push(result.reason.message);
   }
   if(choice)raw.push(choice);
+  finished=true;
+  const searchIssues=[...new Set(errors.map(message=>{
+    if(message.includes('free community routing limit'))return 'daily-limit';
+    if(message.includes('usage could not be checked'))return 'usage-check';
+    if(message.startsWith('Routing is busy.'))return 'usage-contention';
+    if(message.includes('busy'))return 'provider-busy';
+    const status=message.match(/HTTP (\d{3})/);
+    if(status)return 'provider-http-'+status[1];
+    if(/timeout|timed out|aborted/i.test(message))return 'provider-timeout';
+    return 'provider-unavailable';
+  }))];
   const snapshot=predictionSnapshot(store),pairs=raw.map(raw=>({raw,route:normalize(raw,request,snapshot)})).filter(pair=>pair.route);
   const faster=fasterSubwayTransfers(pairs,request,snapshot);
   pairs.push(...faster);
   const options=subwayOptions(pairs,request,snapshot,{normalize,rank,primaryTransitMode,
     geometry:connection=>subwayJourneyPoints(snapshot,connection,{requireShape:true})});
   const routeGroups=compareModes(options.primaries,p,options.transitCandidates),routes=bestRoutes(options.primaries,p),used=new Set([...routes,...Object.values(routeGroups).flat()].flatMap(route=>route.alternativeIds||[])),alternativeRoutes=Object.fromEntries(Object.entries(options.alternativeRoutes).filter(([id])=>used.has(id)));
+  for(const route of new Set([...routes,...Object.values(routeGroups).flat(),...Object.values(alternativeRoutes)]))addStationGuidance(route,store);
   if(request.arriveBy!=null&&p.priority==='fastest')for(const r of [...routes,...Object.values(routeGroups).flat()])if(!Number.isFinite(r.lowAssistMinutesSaved))r.explanation='Shortest travel time among the connections found that meet your arrival deadline and limits.';
-  return {routes,routeGroups,alternativeRoutes,searchBounds:{resultsPerFamily:10,windowMinutes:90,extraBikeConnections:8,lowAssistPickupLimit},notice:'MTA stop predictions and current Citi Bike station reports. Street travel and outdoor exposure are estimates. Availability can change before arrival.',consideredRoutes:raw.length+faster.length,validRoutes:pairs.length,optimality:'best-found-within-bounded-search',timing:{mode:request.arriveBy!=null?'arriveBy':request.departureTime?'departAt':'now',time:new Date(request.arriveBy??request.depart).toISOString()},isSample:false,generatedAt:new Date().toISOString(),feedStatus:store.status(),searchedFamilies:families.length+1,excludedScheduled:p.requireLiveTransit,partialSearch:errors.length>0,warnings:[...(!store.busKey?['Live bus predictions need a Bus Time API key. Bus schedules are only included if you turn off live-only transit.']:[]),...errors.map(()=> 'One route family could not be checked.')].filter((v,i,a)=>a.indexOf(v)===i)};
+  return {routes,routeGroups,alternativeRoutes,searchIssues,searchBounds:{resultsPerFamily:10,windowMinutes:90,extraBikeConnections:8,lowAssistPickupLimit},notice:'MTA stop predictions and current Citi Bike station reports. Street travel and outdoor exposure are estimates. Availability can change before arrival.',consideredRoutes:raw.length+faster.length,validRoutes:pairs.length,optimality:'best-found-within-bounded-search',timing:{mode:request.arriveBy!=null?'arriveBy':request.departureTime?'departAt':'now',time:new Date(request.arriveBy??request.depart).toISOString()},isSample:false,generatedAt:new Date().toISOString(),feedStatus:store.status(),searchedFamilies:families.length+1,excludedScheduled:p.requireLiveTransit,partialSearch:errors.length>0,warnings:[...(!store.busKey?['Live bus predictions need a Bus Time API key. Bus schedules are only included if you turn off live-only transit.']:[]),...errors.map(()=> 'One route family could not be checked.')].filter((v,i,a)=>a.indexOf(v)===i)};
 }

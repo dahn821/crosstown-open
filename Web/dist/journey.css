@@ -139,3 +139,17 @@
   .recenter-label { display:none; }
   .navigation-summary strong { font-size:14px; }
 }
+
+.station-exit-choice { display:flex; gap:8px; align-items:center; width:100%; padding:9px; min-height:48px; text-align:left; color:#174c67; background:#edf6f8; border-radius:10px; margin:7px 0; }
+.station-exit-choice>span { flex:1; }
+.station-exit-choice .icon { width:17px; height:17px; flex-shrink:0; }
+.station-exit-choice small,.station-exit-choice strong { display:block; }
+.station-exit-choice small,.station-guidance-note { font-size:11px; color:#476474; line-height:1.4; }
+.station-exit-choice strong { font-size:13px; margin-top:3px; }
+.platform-guidance { font-size:13px; line-height:1.45; margin:6px 0; }
+.train-position-hint { padding:9px 10px; border:1px solid #dfe9ef; border-radius:10px; margin:7px 0; }
+.train-position-hint>strong { display:block; font-size:12px; }
+.train-position-hint>small { font-size:11px; line-height:1.4; color:#476474; }
+.train-section { display:flex; align-items:center; gap:4px; margin:8px 0; font-size:11px; text-transform:capitalize; }
+.train-section span { padding:5px 9px; background:#eef2f6; border-radius:4px; color:#38546a; }
+.train-section span.active { color:#fff; background:#285cb8; }

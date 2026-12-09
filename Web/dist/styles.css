@@ -27,3 +27,7 @@
 .add-favorite { min-height:44px; }
 
 .early-route-shortcut { display:none; }
+
+.current-position { display:grid; place-items:center; }
+.current-position>span { width:16px; height:16px; border:3px solid white; border-radius:50%; background:#2475e8; box-shadow:0 0 0 1px #1e65d533,0 1px 5px #174a7755; }
+.current-position.stale>span { background:#8394a9; }

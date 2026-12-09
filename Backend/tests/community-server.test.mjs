@@ -65,16 +65,23 @@ test('the hosted plan can show a real routing result while it checks other modes
   const response=await handle(request('/api/plan',{method:'POST',body,headers:{Accept:'application/x-ndjson'}}));
   assert.equal(response.headers.get('content-type'),'application/x-ndjson');
   const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();
+  const events=[];
   try{
     const first=JSON.parse((await reader.read()).value);
-    assert.equal(first.type,'preview');
-    assert.equal(first.route.minutes,2);
-    assert.equal(first.route.legs[0].mode,'walk');
+    events.push(first);
+    const route=first.type==='routes'?first.plan.routes[0]:first.route;
+    assert.equal(route.minutes,2);
+    assert.equal(route.legs[0].mode,'walk');
   }finally{bus.resolve();}
-  const complete=JSON.parse((await reader.read()).value);
+  while(true){
+    const next=await reader.read();
+    if(next.done)break;
+    events.push(JSON.parse(next.value));
+  }
+  const complete=events.find(event=>event.type==='result');
+  assert(events.some(event=>event.type==='routes'&&event.plan.searchComplete===false));
   assert.equal(complete.type,'result');
   assert.equal(complete.plan.routes[0].minutes,2);
-  assert.equal((await reader.read()).done,true);
   const json=await handle(request('/api/plan',{method:'POST',body}));
   assert.equal((await json.json()).routes[0].minutes,2);
 });
