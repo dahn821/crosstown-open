@@ -1,5 +1,16 @@
 const streamType='application/x-ndjson';
 
+// Response order is the server's ranking for the selected preferences/mode.
+// Automatic selection follows that order; only a user's choice pins a route.
+export function createRouteSelection(){
+  let chosen;
+  return {
+    reset(){chosen=undefined;},
+    choose(route){chosen=route?.id;},
+    index(routes){return chosen?Math.max(0,routes.findIndex(route=>route.id===chosen)):0;}
+  };
+}
+
 export async function searchRoutes(request,{signal,onPreview,onProgress}={}){
   const response=await fetch('/api/plan',{
     method:'POST',body:JSON.stringify(request),signal,

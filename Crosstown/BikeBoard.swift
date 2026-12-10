@@ -24,7 +24,7 @@ struct BikeBoard: View {
         } ?? []
         let selected = snapshot?.stations.first(where: { $0.id == selectedID })
         VStack(spacing: 0) {
-            Map(initialPosition: .region(initialRegion), interactionModes: [.pan, .zoom]) {
+            Map(initialPosition: .region(initialRegion), interactionModes: [.pan, .zoom, .rotate]) {
                 UserAnnotation()
                 ForEach(visible) { station in
                     Annotation(station.name, coordinate: mapPoint(station.coordinate)) {
@@ -39,6 +39,7 @@ struct BikeBoard: View {
                 }.annotationTitles(.hidden)
             }.id(origin?.id ?? "")
                 .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll))
+                .mapControls { MapCompass() }
                 .onMapCameraChange(frequency: .onEnd) { viewport = $0.region }
                 .frame(minHeight: 230, maxHeight: .infinity)
                 .accessibilityLabel("Citi Bike station map")

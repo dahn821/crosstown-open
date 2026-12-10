@@ -31,6 +31,7 @@ struct JourneyMap: View {
     @State private var vehicleError: String?
     @State private var fittedLine = ""
     @State private var reticleFeedback = 0
+    @State private var mapHeading = 0.0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var region: MKCoordinateRegion {
         let a = origin?.coordinate ?? Coordinate(40.7505, -73.9934)
@@ -68,7 +69,7 @@ struct JourneyMap: View {
     }
     var body: some View {
         TimelineView(.periodic(from: .now, by: vehiclesEnabled && liveMode != .bus && !reduceMotion ? 0.25 : 1)) { context in
-        Map(position: Binding(get: { camera ?? .region(region) }, set: { camera = $0 }), interactionModes: [.pan, .zoom]) {
+        Map(position: Binding(get: { camera ?? .region(region) }, set: { camera = $0 }), interactionModes: [.pan, .zoom, .rotate]) {
             UserAnnotation()
             ForEach(entrances) { entrance in
                 Annotation(entrance.name, coordinate: CLLocationCoordinate2D(latitude: entrance.coordinate.latitude, longitude: entrance.coordinate.longitude)) {
@@ -130,8 +131,10 @@ struct JourneyMap: View {
                 }.annotationTitles(.hidden)
             }
         }.mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll))
+            .mapControls { MapCompass() }
             .id("\(origin?.id ?? "")-\(destination?.id ?? "")")
             .onMapCameraChange(frequency: .onEnd) { change in
+                mapHeading = change.camera.heading
                 let r = change.region
                 let next = [r.center.longitude - r.span.longitudeDelta / 2, r.center.latitude - r.span.latitudeDelta / 2, r.center.longitude + r.span.longitudeDelta / 2, r.center.latitude + r.span.latitudeDelta / 2].map { ($0 * 10000).rounded() / 10000 }
                 if liveMode != nil, selectedVehicle == nil, camera?.positionedByUser == true, let old = vehicleBounds {
@@ -152,7 +155,7 @@ struct JourneyMap: View {
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
-            .overlay(alignment: .topTrailing) { if let liveMode { liveCaption(liveMode, now: context.date) } }
+            .overlay(alignment: .topLeading) { if let liveMode { liveCaption(liveMode, now: context.date) } }
             .accessibilityLabel(vehiclesEnabled ? "Live transit map. Tap a vehicle to see its upcoming stops." : "Journey map")
         }
         .sensoryFeedback(.selection, trigger: reticleFeedback)
@@ -277,7 +280,7 @@ struct JourneyMap: View {
                         Image(systemName: "location.north.fill").font(.system(size: 9, weight: .bold))
                             .foregroundStyle(SubwayBadge.color(vehicle.line, reported: vehicle.routeColor))
                             .padding(2).background(.white, in: Circle())
-                            .offset(y: -17).rotationEffect(.degrees(bearing)).accessibilityHidden(true)
+                            .offset(y: -17).rotationEffect(.degrees(bearing - mapHeading)).accessibilityHidden(true)
                     }
                 }
                 .overlay(alignment: .bottom) {
@@ -289,7 +292,7 @@ struct JourneyMap: View {
                 }
                 .frame(minWidth: 30, minHeight: 33).contentShape(Rectangle())
         } else {
-            VehicleMapPin(vehicle: vehicle, compact: busCorridor == nil && queryBounds[2] - queryBounds[0] > 0.045)
+            VehicleMapPin(vehicle: vehicle, compact: busCorridor == nil && queryBounds[2] - queryBounds[0] > 0.045, mapHeading: mapHeading)
         }
     }
     private func visibleVehicles(at now: Date) -> [LiveVehicle] {
@@ -419,12 +422,13 @@ struct SubwayBadge: View {
 private struct VehicleMapPin: View {
     let vehicle: LiveVehicle
     let compact: Bool
+    let mapHeading: Double
     private var color: Color { vehicle.routeColor.flatMap { UInt($0, radix: 16) }.map { Color(hex: $0) } ?? (vehicle.mode == .bus ? Theme.blue : Theme.green) }
     var body: some View {
         HStack(spacing: 4) {
             if !compact || vehicle.mode == .bus { Image(systemName: vehicle.mode.symbol).font(.system(size: 10, weight: .bold)) }
             if !compact || vehicle.mode == .subway { Text(vehicle.line).font(.system(size: 10, weight: .bold)) }
-            if !compact, let bearing = vehicle.bearing { Image(systemName: "location.north.fill").font(.system(size: 9)).rotationEffect(.degrees(bearing)) }
+            if !compact, let bearing = vehicle.bearing { Image(systemName: "location.north.fill").font(.system(size: 9)).rotationEffect(.degrees(bearing - mapHeading)) }
         }.padding(.horizontal, compact ? 5 : 7).padding(.vertical, 6)
             .foregroundStyle(vehicle.accuracy == "gps" ? .white : Theme.ink)
             .background(vehicle.accuracy == "gps" ? color : .white, in: Capsule())
@@ -433,7 +437,7 @@ private struct VehicleMapPin: View {
                 if compact, let bearing = vehicle.bearing {
                     Image(systemName: "location.north.fill").font(.system(size: 11, weight: .black))
                         .foregroundStyle(color).padding(2).background(.white, in: Circle())
-                        .offset(y: -17).rotationEffect(.degrees(bearing))
+                        .offset(y: -17).rotationEffect(.degrees(bearing - mapHeading))
                         .accessibilityHidden(true)
                 }
             }

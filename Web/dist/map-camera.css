@@ -1,0 +1,8 @@
+.leaflet-container > .crosstown-vector-camera { position:absolute; inset:0; }
+.crosstown-vector-camera .maplibregl-canvas-container { position:absolute; inset:0; }
+.crosstown-vector-camera .leaflet-map-pane { z-index:400; }
+.map-compass[hidden] { display:none!important; }
+.map-compass .compass-needle { width:28px; height:28px; pointer-events:none; }
+.map-compass:focus-visible { outline:3px solid #6d8bff; outline-offset:3px; }
+#app[data-journey-view] .utilities { display:flex; top:calc(12px + env(safe-area-inset-top)); right:12px; }
+#app[data-journey-view] .utilities > button:not(.map-compass) { display:none; }

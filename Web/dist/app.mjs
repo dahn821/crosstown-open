@@ -10,15 +10,17 @@ import {CURRENT_LOCATION_ID,createCurrentLocationLookup} from './current-locatio
 import {deviceLocation} from './location-startup.mjs';
 import {departureOptions,resolveDeparture,canChooseDeparture} from './transit-choices.mjs';
 import {createLiveNavigation} from './live-navigation.mjs';
-import {searchRoutes} from './route-search.mjs';
+import {searchRoutes,createRouteSelection} from './route-search.mjs';
 import {attachLocationMap} from './location-map.mjs';
 import {attachMapGestures} from './map-gestures.mjs';
+import {attachVectorCamera} from './map-camera.mjs';
 const $=(s,root=document)=>root.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const mins=n=>Math.ceil(n),money=c=>c===0?'Included':new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(c/100),clock=s=>s?new Date(s).toLocaleTimeString('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'2-digit'}):'—';
-const state={origin:null,destination:null,location:{status:'idle'},preferences:defaults(),response:null,earlyRoute:null,selected:0,loading:false,error:null,health:null,places:[],landmarks:[],saved:[],favoritePlaces:[],modal:null,journey:null,timing:{mode:'now',time:null},travelMode:'all',mainView:'directions'};
+const state={origin:null,destination:null,location:{status:'idle'},preferences:defaults(),response:null,selected:0,loading:false,error:null,health:null,places:[],landmarks:[],saved:[],favoritePlaces:[],modal:null,journey:null,timing:{mode:'now',time:null},travelMode:'all',mainView:'directions'};
 const sheet=$('#sheet'),app=$('#app'),preview=$('#journey-preview'),navigationPanel=$('#navigation-controls');
 let searchId=0,searchTimer,placeAbort,toastTimer,map,layers,abort,vehicleMap,vehicleTracking,liveExplore,mobileLayout,navigationMarkers;
 const departureSelections={};let departureRequestKey="";
+const routeSelection=createRouteSelection();
 const bikePaceStorage='crosstown.bikePaces.v1';
 try{Object.assign(state.preferences,bikePaces(JSON.parse(localStorage.getItem(bikePaceStorage))));}catch{}
 function lineBadges(leg){
@@ -39,7 +41,7 @@ async function api(url,options={}){const r=await fetch('/api'+url,{...options,he
 function toast(s){clearTimeout(toastTimer);$('#toast').textContent=s;$('#toast').classList.add('visible');toastTimer=setTimeout(()=>$('#toast').classList.remove('visible'),3000);}
 function hydrate(root=document){for(const n of root.querySelectorAll('[data-icon]'))n.innerHTML=icon(n.dataset.icon);}
 function updateFields(){$('#origin-label').textContent=state.location.status==='loading'&&!state.origin?'Finding your location…':state.origin?.name||'Current location';$('#destination-label').textContent=state.destination?.name||'Choose a destination';$('#departure-label').textContent=timingLabel(state.timing);$('[data-action="swap"]').disabled=!state.origin||!state.destination;for(const b of document.querySelectorAll('[data-priority]')){const active=b.dataset.priority===state.preferences.priority;b.classList.toggle('active',active);b.setAttribute('aria-pressed',active);}$('#custom-note').hidden=state.preferences.priority!=='custom';}
-function clearTrip(){searchId++;abort?.abort();state.loading=false;state.response=null;state.earlyRoute=null;state.error=null;$('[data-action="refresh"]').disabled=false;}
+function clearTrip(){searchId++;abort?.abort();routeSelection.reset();state.loading=false;state.response=null;state.error=null;$('[data-action="refresh"]').disabled=false;}
 const currentLocation=createCurrentLocationLookup({source:deviceLocation,onUpdate:(update,options)=>{
  state.location=update;
  if(update.place){const first=!state.origin;state.origin=update.place;renderRoutes();drawRoute(first);planTrip(options);}
@@ -64,47 +66,37 @@ function currentRoutes(){
 }
 async function planTrip({quiet=false}={}){
  if(!quiet&&state.journey)closeJourney({focus:false});
- if(!state.origin||!state.destination)return;const key=JSON.stringify([state.origin.id,state.destination.id,state.preferences,state.timing]);if(key!==departureRequestKey){for(const id of Object.keys(departureSelections))delete departureSelections[id];departureRequestKey=key;}const id=++searchId;abort?.abort();abort=new AbortController();state.loading=true;state.error=null;state.earlyRoute=null;
- if(!quiet){state.response=null;state.selected=0;renderRoutes();drawRoute();}$('[data-action="refresh"]').disabled=true;
+ if(!state.origin||!state.destination)return;const key=JSON.stringify([state.origin.id,state.destination.id,state.preferences,state.timing]);if(key!==departureRequestKey){for(const id of Object.keys(departureSelections))delete departureSelections[id];departureRequestKey=key;}const id=++searchId;abort?.abort();abort=new AbortController();state.loading=true;state.error=null;
+ if(!quiet){routeSelection.reset();state.response=null;state.selected=0;renderRoutes();drawRoute();}$('[data-action="refresh"]').disabled=true;
  try{
   const request={origin:state.origin,destination:state.destination,preferences:state.preferences,...timingPayload(state.timing)};
-  const r=await searchRoutes(request,{signal:abort.signal,onPreview:quiet?undefined:route=>{
-   if(id!==searchId)return;
-   state.earlyRoute=route;
-   renderRoutes();
-  },onProgress:quiet?undefined:result=>{
+  // Show ranked comparisons as they arrive, rather than promoting a single
+  // first-found itinerary before the comparison has run.
+  const r=await searchRoutes(request,{signal:abort.signal,onProgress:quiet?undefined:result=>{
    if(id!==searchId)return;
    const previous=currentRoutes()[state.selected]?.id,initial=!state.response;
-   state.response=result;state.earlyRoute=null;
-   state.selected=Math.max(0,currentRoutes().findIndex(route=>route.id===previous));
+   state.response=result;
+   state.selected=routeSelection.index(currentRoutes());
    renderRoutes();
    if(initial&&!state.journey&&state.mainView==='directions')mobileLayout.showRoutes();
-   drawRoute(initial&&!state.journey);
+   drawRoute(!state.journey&&(initial||currentRoutes()[state.selected]?.id!==previous));
   }});
   if(id!==searchId)return;
-  const previous=currentRoutes()[state.selected]?.id;
   state.response=r;
   for(const key of Object.keys(departureSelections))if(!r.alternativeRoutes?.[departureSelections[key]])delete departureSelections[key];
   state.health={...state.health,router:r.router??state.health?.router,feeds:r.feedStatus};
-  state.selected=Math.max(0,currentRoutes().findIndex(x=>x.id===previous));
+  state.selected=routeSelection.index(currentRoutes());
  }
  catch(e){
   if(id!==searchId||e.name==='AbortError')return;
   if(state.response?.routes.length){state.response.partialSearch=true;state.response.searchComplete=true;}
   else{state.error=e.message;state.response=null;}
  }
- if(id!==searchId)return;state.loading=false;state.earlyRoute=null;$('[data-action="refresh"]').disabled=false;renderRoutes();drawRoute(!quiet&&!state.journey);updateFreshness();
+ if(id!==searchId)return;state.loading=false;$('[data-action="refresh"]').disabled=false;renderRoutes();drawRoute(!quiet&&!state.journey);updateFreshness();
 }
 function renderRoutes(){
  updateFields();const list=$('#route-list');for(const b of document.querySelectorAll('[data-travel-mode]')){const active=b.dataset.travelMode===state.travelMode;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));}
  const mode=state.travelMode,sheltered=mode==='all'&&state.preferences.priority==='sheltered';
- const first=state.loading&&!state.response&&state.earlyRoute&&matchesTravelMode(state.earlyRoute,mode)?state.earlyRoute:null;
- const shortcut=$('.early-route-shortcut');
- shortcut.hidden=!first;
- if(first){
-  shortcut.textContent=`View · ${mins(first.minutes)} min`;
-  shortcut.setAttribute('aria-label',`Open first route, ${routeTitle(first)}, ${mins(first.minutes)} minutes`);
- }
  const description={subway:'Trips where the subway accounts for most of the ride time.',bus:'Trips where buses account for most of the ride time.',walk:'Walking routes within your walking limit.',bike:'Routes that include a bike ride.'};
  const context=$('#mode-context');
  const fastest=group=>Math.min(...(state.response?.routeGroups?.[group]||[]).map(route=>route.minutes));
@@ -114,13 +106,8 @@ function renderRoutes(){
  context.hidden=!context.textContent;
  if(!state.origin||!state.destination){const locating=state.location.status==='loading';$('#results-subtitle').textContent=locating?'Finding your current location':!state.origin?'Choose a start to find routes':'Choose a destination';list.innerHTML=`<div class="empty">${icon('locate')}<h3>${locating?'Finding your location…':!state.origin?'Start where you are.':'Where to?'}</h3><p>${esc(state.location.message||(locating?'Allow location access to find routes from where you are.':'Use your current location or choose a starting address.'))}</p>${!locating?'<button class="primary" data-action="current-location">Use current location</button>':''}<button class="text-button" data-place="${state.origin?'destination':'origin'}">Choose ${state.origin?'a destination':'a start'}</button></div>`;return;}
  if(state.loading&&!state.response){
-  if(first){
-   $('#results-subtitle').textContent='Comparing more routes…';
-   list.innerHTML=`<button class="route" data-action="early-route" aria-label="Open first route, ${esc(routeTitle(first))}, ${mins(first.minutes)} minutes"><div class="route-label"><span>FIRST OPTION</span></div><div class="route-main"><div><div class="route-title">${esc(routeTitle(first))}</div><p class="route-subtitle">Arrive ${clock(first.arrivalTime)}</p></div><div class="duration"><b>${mins(first.minutes)}</b><small>min</small></div></div></button>`;
-  }else{
-   $('#results-subtitle').textContent='Checking connections…';
-   list.innerHTML='<div class="loading"><i></i><strong>Checking service times and streets</strong></div>';
-  }
+  $('#results-subtitle').textContent='Checking connections…';
+  list.innerHTML='<div class="loading"><i></i><strong>Checking service times and streets</strong></div>';
   return;
  }
  if(state.error){$('#results-subtitle').textContent='Connection needed';list.innerHTML=`<div class="empty">${icon('activity')}<h3>We couldn’t check this trip.</h3><p>${esc(state.error)}</p><button class="primary" data-action="refresh">Try again ${icon('refresh')}</button><p class="hint">Run the included Crosstown launcher if you’re using the app locally.</p></div>`;return;}
@@ -132,12 +119,13 @@ function initMap(){
  const start=state.origin?.coordinate;
  map=L.map('map',{zoomControl:false,attributionControl:true,minZoom:9,maxZoom:19,zoomSnap:0}).setView(start?[start.latitude,start.longitude]:[40.768,-73.974],start?15:13);
  attachMapGestures({map});
- let fallbackStarted=false;
- const fallback=()=>{if(fallbackStarted)return;fallbackStarted=true;L.tileLayer('/tiles/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).on('load',()=>$('#map').dataset.ready='raster').addTo(map);};
- void import('./vendor/maplibre-leaflet/leaflet-maplibre-gl.mjs').then(({maplibreGL})=>{
-   const gl=maplibreGL({style:location.origin+'/basemap/styles/positron',attribution:'<a href="https://openfreemap.org">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/">OpenMapTiles</a> © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',interactive:false}).addTo(map);
-   gl.getMaplibreMap().on('idle',()=>$('#map').dataset.ready='vector');
-   gl.getMaplibreMap().on('error',e=>{console.warn('Vector map:',e.error?.message);if(!$('#map').dataset.ready){map.removeLayer(gl);fallback();}});
+ let fallbackStarted=false,camera;
+ const fallback=()=>{if(fallbackStarted)return;fallbackStarted=true;if(camera){camera.fallbackToRaster();return;}L.tileLayer('/tiles/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).on('load',()=>$('#map').dataset.ready='raster').addTo(map);};
+ void import('./vendor/maplibre/maplibre-gl.mjs').then(({Map:VectorMap})=>{
+   camera=attachVectorCamera({map,L,VectorMap,style:location.origin+'/basemap/styles/positron',
+     onReady:kind=>$('#map').dataset.ready=kind,
+     onBearing:bearing=>{const compass=$('[data-action="north"]');compass.hidden=Math.abs(bearing)<1;compass.querySelector('svg').style.transform=`rotate(${-bearing}deg)`;},
+     onError:e=>{console.warn('Vector map:',e.error?.message);if(!$('#map').dataset.ready)fallback();}});
  }).catch(e=>{console.warn('Vector map:',e.message);fallback();});
  L.control.zoom({position:'bottomright'}).addTo(map);layers=L.featureGroup().addTo(map);
  attachLocationMap({map,L,source:deviceLocation});
@@ -161,10 +149,14 @@ function initMap(){
    liveExplore.setTracking(Boolean(id));vehicleMap.setSelectedTrip(id);
  }});
  mobileLayout=attachMobileLayout({map,onFit:()=>drawRoute()});
- map.on('dragstart quickzoomstart',()=>{
+ map.on('dragstart quickzoomstart rotatestart',()=>{
   if(!state.journey?.navigator)return;
   state.journey.following=false;
   $('[data-action="nav-follow"]').setAttribute('aria-pressed','false');
+ });
+ map.on('rotate',()=>{
+   const journey=state.journey,arrow=journey?.marker?.getElement()?.querySelector('i');
+   if(arrow&&journey.markerHeading!=null)arrow.style.transform=`rotate(${journey.markerHeading-45-(map.getBearing?.()||0)}deg)`;
  });
 }
 function drawRoute(fit=true){
@@ -368,6 +360,7 @@ function fitJourneyLeg(index){
 
 function detail(route,{focus=false,expand=false}={}){
  if(!route)return;
+ routeSelection.choose(route);
  const scroll=$('.journey-outline',preview)?.scrollTop||0;
  state.journey??={};
  state.journey.route=route;
@@ -483,11 +476,12 @@ function positionOnMap(journey,fix){
  if(!fix){journey.marker?.getElement()?.classList.add('stale');return;}
  if(journey.markerTimestamp===fix.timestamp)return;
  const point=[fix.latitude,fix.longitude];
- const markerIcon=L.divIcon({className:'navigation-position',html:`<span>${fix.heading==null?'':`<i style="transform:rotate(${fix.heading-45}deg)">${icon('navigate')}</i>`}</span>`,iconSize:[26,26],iconAnchor:[13,13]});
+ const markerIcon=L.divIcon({className:'navigation-position',html:`<span>${fix.heading==null?'':`<i style="transform:rotate(${fix.heading-45-(map.getBearing?.()||0)}deg)">${icon('navigate')}</i>`}</span>`,iconSize:[26,26],iconAnchor:[13,13]});
  const initial=!journey.marker;
  if(initial)journey.marker=L.marker(point,{icon:markerIcon,interactive:false,keyboard:false,zIndexOffset:1000}).addTo(navigationMarkers);
  else journey.marker.setLatLng(point).setIcon(markerIcon);
  journey.markerTimestamp=fix.timestamp;
+ journey.markerHeading=fix.heading;
  if(journey.following){
   if(initial)centerNavigation(fix);
   else map.panInside(point,{...mobileLayout.fitPadding(),animate:false});
@@ -498,7 +492,7 @@ function centerNavigation(fix){
  const {paddingTopLeft,paddingBottomRight}=mobileLayout.fitPadding();
  const zoom=Math.max(17,map.getZoom());
  const offset=L.point(paddingTopLeft).subtract(L.point(paddingBottomRight)).divideBy(2);
- const center=map.project([fix.latitude,fix.longitude],zoom).subtract(offset);
+ const center=map.project([fix.latitude,fix.longitude],zoom).subtract(map.screenOffsetToWorld?.(offset)||offset);
  map.setView(map.unproject(center,zoom),zoom,{animate:false});
 }
 
@@ -625,7 +619,7 @@ document.addEventListener('click',event=>{
  if(b.dataset.liveView){setMainView(b.dataset.liveView);return;}
  if(b.dataset.action==='refresh-detail'){refreshDetail();return;}
  if(b.matches('.brand')){event.preventDefault();setMainView('directions');return;}
- if(b.dataset.travelMode){state.travelMode=b.dataset.travelMode;state.selected=0;renderRoutes();mobileLayout.showRoutes();drawRoute();return;}
+ if(b.dataset.travelMode){routeSelection.reset();state.travelMode=b.dataset.travelMode;state.selected=0;renderRoutes();mobileLayout.showRoutes();drawRoute();return;}
  if(b.dataset.priority){state.preferences.priority=b.dataset.priority;planTrip();return;}
  if(b.dataset.place){choosePlace(b.dataset.place);return;}
  if(b.dataset.selectPlace!=null){selectEndpoint(state.places[Number(b.dataset.selectPlace)],state.modal?.endpoint);return;}
@@ -647,7 +641,6 @@ document.addEventListener('click',event=>{
  if(b.dataset.saved!=null){setMainView('directions');currentLocation.cancel();state.location={status:'idle'};const s=state.saved[Number(b.dataset.saved)];state.origin=s.origin;state.destination=s.destination;state.preferences={...defaults(),...s.preferences,...bikePaces(state.preferences)};state.travelMode='all';state.timing={mode:'now',time:null};sheet.close();state.modal=null;if(state.origin.id===CURRENT_LOCATION_ID)useCurrentLocation();else planTrip();return;}
  if(b.dataset.removeSaved!=null){state.saved.splice(Number(b.dataset.removeSaved),1);try{localStorage.setItem('crosstown.saved.v2',JSON.stringify(state.saved));savedTrips();}catch{toast('Couldn’t update saved trips.');}return;}
  switch(b.dataset.action){
-  case'early-route':detail(state.earlyRoute,{focus:true,expand:true});break;
   case'journey-back':closeJourney();break;
   case'journey-size':mobileLayout.resizeJourney();break;
   case'navigate':startNavigation();break;
@@ -664,6 +657,7 @@ document.addEventListener('click',event=>{
   case'refresh':refreshTrip();break;
   case'swap':currentLocation.cancel();state.location={status:'idle'};state.travelMode='all';[state.origin,state.destination]=[state.destination,state.origin];refreshTrip();break;
   case'fit':drawRoute();break;
+  case'north':map.setBearing?.(0);break;
   case'sources':sources();break;
   case'bus-setup':busSetup();break;
   case'saved':savedTrips();break;

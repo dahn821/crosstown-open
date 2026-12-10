@@ -14,7 +14,7 @@ export function attachMapGestures({map,now=()=>performance.now()}){
     frame=undefined;
     if(!gesture?.moved)return;
     const offset=map.getSize().divideBy(2).subtract(gesture.point);
-    const center=map.unproject(map.project(gesture.anchor,gesture.zoom).add(offset),gesture.zoom);
+    const center=map.unproject(map.project(gesture.anchor,gesture.zoom).add(map.screenOffsetToWorld?.(offset)||offset),gesture.zoom);
     map.setView(center,gesture.zoom,{animate:false});
   }
   function finish({cancel=false,restore=true}={}){

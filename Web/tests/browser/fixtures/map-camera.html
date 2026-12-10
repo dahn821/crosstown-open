@@ -1,0 +1,73 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Crosstown camera and gesture checks</title>
+<link rel="stylesheet" href="/dist/vendor/leaflet/leaflet.css"><link rel="stylesheet" href="/dist/map-camera.css"><link rel="stylesheet" href="/dist/vendor/maplibre/maplibre-gl.css">
+<style>body{margin:0;font:14px system-ui;color:#17323c}#map{position:fixed;inset:0}#panel{position:fixed;z-index:1000;left:12px;right:12px;top:12px;padding:14px;border-radius:18px;background:#fffffff2;box-shadow:0 2px 15px #23323d20}button{padding:10px;border:0;border-radius:10px;background:#2348da;color:#fff;font:inherit}#result{white-space:pre-line;margin:10px 0 0;font-size:12px}#zoom{float:right}</style>
+<div id="map"></div><div id="panel"><strong>Crosstown · touch gesture check</strong><span id="zoom"></span><p>Tap, then hold the second tap. Slide down to zoom in; slide up to zoom out.</p><button id="run">Check touch gestures</button><div id="result">Ready</div></div>
+<script type="importmap">{"imports":{"leaflet":"/dist/vendor/leaflet/leaflet-src.esm.js","maplibre-gl":"/dist/vendor/maplibre/maplibre-gl.mjs"}}</script><script type="module">
+import * as L from '/dist/vendor/leaflet/leaflet-src.esm.js';
+import {Map as VectorMap} from '/dist/vendor/maplibre/maplibre-gl.mjs';
+import {attachVectorCamera} from '/dist/map-camera.mjs';
+import {attachMapGestures} from '/dist/map-gestures.mjs';
+const center=[40.768,-73.964],map=L.map('map',{zoomSnap:0,minZoom:9,maxZoom:19,zoomControl:false,zoomAnimation:false}).setView(center,13);
+const camera=attachVectorCamera({map,L,VectorMap,style:'https://tiles.openfreemap.org/styles/positron'}),gl=camera.vector;
+let trace=[],detach=attachMapGestures({map});
+map.on('zoomend moveend',()=>document.querySelector('#zoom').textContent='Zoom '+map.getZoom().toFixed(2));
+for(const type of ['blur','resize'])window.addEventListener(type,event=>trace.push(type+': '+(event.target===window?'window':event.target.tagName)),true);
+document.addEventListener('visibilitychange',()=>trace.push('visibility: '+document.hidden));
+const container=map.getContainer(),next=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+const touch=(x,y,id=1)=>new Touch({identifier:id,target:gl.getCanvas(),clientX:x,clientY:y,pageX:x,pageY:y,screenX:x,screenY:y});
+function send(type,touches=[],changedTouches=touches){const event=new TouchEvent(type,{touches,targetTouches:touches,changedTouches,bubbles:true,cancelable:true});gl.getCanvas().dispatchEvent(event);trace.push(type+': id='+touches[0]?.identifier+', changed='+changedTouches[0]?.identifier+', touches='+touches.length+', prevented='+event.defaultPrevented+', pan='+map.dragging.enabled()+', zoom='+map.getZoom().toFixed(3)+', at='+Math.round(performance.now()));return event;}
+const fresh=()=>{trace=[];detach();map.setBearing(0,{animate:false});map.setView(center,13,{animate:false});detach=attachMapGestures({map});};
+async function begin(){send('touchstart',[touch(170,340)]);send('touchend',[],[touch(170,340)]);await next();send('touchstart',[touch(170,340)]);}
+const assert=(test,message)=>{if(!test)throw Error(message);};
+document.querySelector('#run').onclick=async()=>{
+ const result=document.querySelector('#result'),done=[];document.querySelector('#run').disabled=true;
+ try{
+  fresh();const anchor=map.containerPointToLatLng([170,340]);await begin();
+  send('touchmove',[touch(170,468)]);await next();
+  assert(Math.abs(map.getZoom()-14)<.001,'Downward drag failed');done.push('PASS · Downward drag zooms in');
+  send('touchmove',[touch(170,212)]);await next();
+  assert(Math.abs(map.getZoom()-12)<.001,'Upward drag failed');
+  assert(map.latLngToContainerPoint(anchor).distanceTo(L.point(170,340))<2,'Anchor drift: '+map.latLngToContainerPoint(anchor).toString()+'; size='+map.getSize().toString()+'; canvas='+gl.getContainer().clientWidth+'x'+gl.getContainer().clientHeight+'; center='+JSON.stringify(gl.getCenter())+'; projection='+JSON.stringify(gl.getProjection())+'; padding='+JSON.stringify(gl.getPadding()));
+  send('touchend',[],[touch(170,212)]);done.push('PASS · Upward drag zooms out; anchor stays fixed');
+  fresh();await begin();send('touchend',[],[touch(170,340)]);await next();
+  const zoom=map.getZoom();assert(zoom===14,'Double tap did not zoom once');
+  container.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,clientX:170,clientY:340}));
+  assert(map.getZoom()===zoom,'Compatibility event caused a second zoom');done.push('PASS · Double tap zooms once');
+  fresh();send('touchstart',[touch(150,340)]);await next();send('touchmove',[touch(190,390)]);await next();send('touchmove',[touch(220,420)]);await next();send('touchend',[],[touch(220,420)]);await next();
+  assert(map.getCenter().distanceTo(L.latLng(center))>10,'Normal panning stopped working');
+  assert(map.getZoom()===13,'Normal pan unexpectedly zoomed');done.push('PASS · Normal panning still works');
+  fresh();await begin();send('touchstart',[touch(170,340),touch(250,340,2)]);await next();
+  send('touchmove',[touch(120,340),touch(300,340,2)]);await next();send('touchend',[],[touch(120,340),touch(300,340,2)]);await next();
+  assert(map.getZoom()>13.5,'Pinch handoff stopped working');assert(map.dragging.enabled(),'Panning was not restored');done.push('PASS · Second finger hands off to pinch zoom');
+  fresh();await begin();send('touchcancel',[],[touch(170,340)]);assert(map.getZoom()===13&&map.dragging.enabled(),'Cancellation changed zoom or left panning disabled');done.push('PASS · Cancellation restores controls');
+  fresh();send('touchstart',[touch(150,340)]);send('touchstart',[touch(150,340),touch(250,340,2)]);await next();
+  send('touchmove',[touch(200,290),touch(200,390,2)]);await next();send('touchend',[],[touch(200,290),touch(200,390,2)]);await next();
+  assert(Math.abs(map.getBearing())>30,'Two-finger rotation failed');done.push('PASS · Two fingers rotate the native map');
+  const reference=L.marker([40.77,-73.96],{icon:L.divIcon({html:'<b>Reference point</b>',iconSize:[12,12],iconAnchor:[6,6]})}).addTo(map).bindTooltip('Coordinate reference',{permanent:true});
+  const circle=L.circle([40.768,-73.964],{radius:70}).addTo(map);
+  const line=L.polyline([[40.765,-73.968],[40.77,-73.96]]).addTo(map);
+  for(const bearing of [0,45,90,179,-45]){
+   map.setBearing(bearing,{animate:false});await next();
+   const expected=gl.project([-73.96,40.77]),actual=map.latLngToContainerPoint([40.77,-73.96]);
+   assert(actual.distanceTo(L.point(expected.x,expected.y))<.01,'Projection drift after rotation');
+   const node=reference.getElement().getBoundingClientRect(),box=container.getBoundingClientRect();
+   assert(Math.hypot(node.left+6-box.left-expected.x,node.top+6-box.top-expected.y)<1.6,'Marker drifted from the street map');
+   assert(circle._radius>1&&Math.abs(circle._radius-circle._radiusY)<.01,'Accuracy circle collapsed');
+   const end=line._rings[0][1];assert(end.distanceTo(actual)<1.6,'Route geometry drifted from the map');
+   const bounds=map.getBounds(),size=map.getSize();
+   assert([[0,0],[size.x,0],[size.x,size.y],[0,size.y]].every(p=>bounds.contains(map.containerPointToLatLng(p))),'Visible corner omitted from feed bounds');
+  }
+  reference.remove();circle.remove();line.remove();done.push('PASS · Markers, paths, accuracy and hit coordinates stay aligned');
+  fresh();map.setBearing(40,{animate:false});const anchored=map.containerPointToLatLng([170,340]);await begin();send('touchmove',[touch(170,468)]);await next();send('touchend',[],[touch(170,468)]);
+  assert(map.latLngToContainerPoint(anchored).distanceTo(L.point(170,340))<1.6,'One-finger zoom lost its rotated anchor');done.push('PASS · One-finger zoom remains anchored after rotation');
+  const beforeCenter=map.getCenter(),beforeZoom=map.getZoom();map.setBearing(0,{animate:false});
+  assert(map.getBearing()===0&&map.getCenter().distanceTo(beforeCenter)<.001&&map.getZoom()===beforeZoom,'North reset changed the trip viewport');done.push('PASS · North reset preserves center and zoom');
+  map.setBearing(45,{animate:false});const bounds=L.latLngBounds([[40.76,-73.975],[40.777,-73.95]]);
+  map.fitBounds(bounds,{animate:false,paddingTopLeft:[20,190],paddingBottomRight:[30,150],maxZoom:16});await next();
+  for(const p of [bounds.getSouthWest(),bounds.getNorthEast()]){const q=map.latLngToContainerPoint(p);assert(q.x>=17&&q.x<=map.getSize().x-27&&q.y>=187&&q.y<=map.getSize().y-147,'Rotated route fit ignored sheet padding');}
+  const edge=map.containerPointToLatLng([-40,400]);map.panInside(edge,{animate:false,paddingTopLeft:[20,20],paddingBottomRight:[20,20]});await next();assert(map.latLngToContainerPoint(edge).x>=18,'Navigation pan went in the wrong direction');done.push('PASS · Route fitting and navigation pan respect rotation');
+  fresh();result.textContent=done.join('\n');result.dataset.status='passed';
+ }catch(error){result.textContent=done.join('\n')+'\nFAIL · '+error.message+'\n'+trace.join('\n');result.dataset.status='failed';}
+ finally{document.querySelector('#run').disabled=false;}
+};
+</script>

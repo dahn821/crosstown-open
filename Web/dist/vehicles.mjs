@@ -19,7 +19,7 @@ export function attachVehicleMap({map,L,api,getRoute,onSelect,onSnapshot=()=>{},
     controller?.abort();controller=null;requestID++;snapshot=null;lastQuery='';reports=[];layer.clearLayers();markers.clear();
   }
   function markerIcon(vehicle){
-    const gps=vehicle.accuracy==='gps',compact=map.getZoom()<15&&!busCorridor,heading=vehicle.bearing==null?'':`<span class="vehicle-heading" aria-hidden="true" style="transform:rotate(${Number(vehicle.bearing)}deg)"><svg viewBox="0 0 16 16"><path d="M8 1 14 14 8 11 2 14Z"/></svg></span>`;
+    const gps=vehicle.accuracy==='gps',compact=map.getZoom()<15&&!busCorridor,heading=vehicle.bearing==null?'':`<span class="vehicle-heading" aria-hidden="true" style="transform:rotate(${Number(vehicle.bearing)-(map.getBearing?.()||0)}deg)"><svg viewBox="0 0 16 16"><path d="M8 1 14 14 8 11 2 14Z"/></svg></span>`;
     const dueCount=vehicle.group?vehicle.group.filter(v=>v.due).length:Number(Boolean(vehicle.due));
     const namedCount=vehicle.group?.length||1;
     const count=dueCount||namedCount;
@@ -88,7 +88,8 @@ export function attachVehicleMap({map,L,api,getRoute,onSelect,onSnapshot=()=>{},
       if(!sample)continue;
       marker.setLatLng([sample.coordinate.latitude,sample.coordinate.longitude]);
       const arrow=marker.getElement()?.querySelector('.vehicle-heading');
-      if(arrow)arrow.style.transform=`rotate(${sample.bearing}deg)`;
+      marker.currentBearing=sample.bearing;
+      if(arrow)arrow.style.transform=`rotate(${sample.bearing-(map.getBearing?.()||0)}deg)`;
       moving||=now<motion.arrivesAt;
     }
     if(moving)motionFrame=requestAnimationFrame(animate);
@@ -120,6 +121,7 @@ export function attachVehicleMap({map,L,api,getRoute,onSelect,onSnapshot=()=>{},
         if(marker.options.zIndexOffset!==offset)marker.setZIndexOffset(offset);
       }
       marker.vehicle=v;
+      marker.currentBearing=v.bearing;
       const node=marker.getElement();
       if(node&&node.getAttribute('aria-label')!==title){node.title=title;node.setAttribute('aria-label',title);}
       if(node){if(v.motion)node.dataset.trackId=v.trackingId;else delete node.dataset.trackId;}
@@ -167,6 +169,12 @@ export function attachVehicleMap({map,L,api,getRoute,onSelect,onSnapshot=()=>{},
   });
   L.DomEvent.disableClickPropagation(control);L.DomEvent.disableScrollPropagation(control);
   map.on('moveend',()=>{clearTimeout(moveTimer);moveTimer=setTimeout(refresh,250);});
+  map.on('rotate',()=>{
+    for(const marker of markers.values()){
+      const arrow=marker.getElement()?.querySelector('.vehicle-heading');
+      if(arrow&&marker.currentBearing!=null)arrow.style.transform=`rotate(${marker.currentBearing-(map.getBearing?.()||0)}deg)`;
+    }
+  });
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
   setInterval(refresh,15000);setInterval(render,1000);refresh();
   return {refresh,

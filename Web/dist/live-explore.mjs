@@ -38,7 +38,7 @@ export function attachLiveExplore({map,L,api,vehicles,getLocation,onSelect,openL
   }
   function moveStationToTarget(coordinate,zoom=map.getZoom()){
     const offset=targetPoint().subtract(map.getSize().divideBy(2));
-    map.setView(map.unproject(map.project(point(coordinate),zoom).subtract(offset),zoom),zoom,{animate:false});
+    map.setView(map.unproject(map.project(point(coordinate),zoom).subtract(map.screenOffsetToWorld?.(offset)||offset),zoom),zoom,{animate:false});
   }
   function showExpanded(expanded){
     detail.hidden=!expanded;
