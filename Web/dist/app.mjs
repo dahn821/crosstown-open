@@ -225,12 +225,13 @@ function showPlaceDetails(place){
  const panel=$('#place-preview');panel.hidden=false;
  panel.innerHTML=`<header class="place-header"><div><p>${esc(info.category)}</p><h2 id="place-title" tabindex="-1">${esc(place.name)}</h2></div><div class="place-header-actions"><button class="journey-button" data-action="place-size" aria-label="Resize place details">${icon('chevron')}</button><button class="journey-button" data-action="place-close" aria-label="Close place details">${icon('close')}</button></div></header>
   <div class="place-actions"><button class="primary" data-action="place-directions">${icon('explore')} Directions</button><button class="place-action" data-action="place-save" aria-label="${saved?'Edit saved place':'Save this place'}">${icon('bookmark')} ${saved?'Saved':'Save'}</button><a class="place-action" href="${esc(info.mapsURL)}" target="_blank" rel="noopener noreferrer">${icon('star')} Reviews</a></div>
+  <p class="place-preparation" id="place-route-status" role="status"></p>
   <div class="place-information"><p class="place-info-row">${icon('pin')}<span>${esc(info.address)}</span></p>
    ${info.phone?`<a class="place-info-row" href="${esc(info.phone.href)}">${icon('phone')}<span>${esc(info.phone.label)}</span></a>`:''}
    ${info.website?`<a class="place-info-row" href="${esc(info.website)}" target="_blank" rel="noopener noreferrer">${icon('arrow')}<span>Website</span></a>`:''}
    <a class="place-info-row" href="${esc(info.mapsURL)}" target="_blank" rel="noopener noreferrer">${icon('star')}<span>View reviews and more details on Google Maps ${icon('arrow')}</span></a>
    ${place.detailsSource?`<p class="place-source">Place details: ${esc(place.detailsSource)}</p>`:''}</div>
-  <footer class="place-footer"><button class="text-button" data-action="place-back">${icon('back')} Back to search</button><span id="place-route-status" role="status"></span></footer>`;
+  <footer class="place-footer"><button class="text-button" data-action="place-back">${icon('back')} Back to search</button></footer>`;
  mobileLayout.showPlace();
  drawRoute();preparePlaceRoutes();$('#place-title').focus({preventScroll:true});
 }
