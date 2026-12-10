@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {restaurantPlaces,searchRestaurantPlaces,photonPlaces,mergePlaces,createPlaceSearch} from '../places.mjs';
 
 const rows=[
-  {camis:'50164736',dba:'CHADA',boro:'Manhattan',building:'260',street:'6 AVENUE',zipcode:'10014',latitude:'40.729094977878',longitude:'-74.002467899133',latest_inspection:'2026-10-01'},
+  {camis:'50164736',dba:'CHADA',boro:'Manhattan',building:'260',street:'6 AVENUE',zipcode:'10014',latitude:'40.729094977878',longitude:'-74.002467899133',phone:'6466593569',cuisine_description:'Thai',latest_inspection:'2026-10-01'},
   {camis:'10000001',dba:'CAFÉ TEST',boro:'Brooklyn',building:'20',street:'TEST STREET',zipcode:'11201',latitude:'40.7',longitude:'-73.99'},
   {camis:'10000002',dba:'NEW YORK PIZZA',boro:'Queens',building:'50',street:'TEST AVENUE',zipcode:'11101',latitude:'40.75',longitude:'-73.92'}
 ];
@@ -17,6 +17,9 @@ test('inspection rows become one real NYC destination per permit, with full addr
   const chada=places.find(place=>place.name==='CHADA');
   assert.equal(chada.neighborhood,'260 6 Avenue · Manhattan 10014');
   assert.equal(chada.coordinate.latitude,40.729094977878);
+  assert.equal(chada.phone,'+16466593569');
+  assert.equal(chada.category,'Thai restaurant');
+  assert.equal(places.find(place=>place.name==='CAFÉ TEST').phone,undefined);
 });
 
 test('restaurant names tolerate accents, punctuation, and a trailing NYC qualifier',()=>{
@@ -32,6 +35,14 @@ test('an exact restaurant name is immediately selectable without the address pro
   const result=await search('chada nyc');
   assert.equal(result.places[0].name,'CHADA');assert.equal(result.places[0].selectable,true);
   assert.equal(result.restaurantDataUpdatedAt,'2026-11-17T18:00:02.000Z');
+});
+
+test('broader autocomplete searches also consult the address provider after an exact local match',async()=>{
+  let requests=0;
+  const search=createPlaceSearch({restaurants,fetcher:async()=>{requests++;return response([feature('Chada Market',[-73.98,40.75])]);}});
+  await search('chada');assert.equal(requests,0);
+  const broad=await search('chada',{broad:true});assert.equal(requests,1);
+  assert(broad.places.some(place=>place.name==='CHADA'));assert(broad.places.some(place=>place.name==='Chada Market'));
 });
 
 test('local suggestions can render before the full address search finishes',async()=>{

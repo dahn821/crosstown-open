@@ -10,6 +10,11 @@ const variants=value=>{
 };
 const title=value=>String(value??'').trim().replace(/\s+/g,' ').toLowerCase().replace(/\b[a-z]/g,c=>c.toUpperCase());
 const distance=(a,b)=>Math.hypot((a.latitude-b.latitude)*111200,(a.longitude-b.longitude)*84200);
+function contactDetails(phone,category){
+  const digits=String(phone??'').replace(/\D/g,''),national=digits.length===11&&digits.startsWith('1')?digits.slice(1):digits;
+  const valid=/^[2-9]\d{2}[2-9]\d{6}$/.test(national);
+  return {...valid?{phone:'+1'+national}:{},...category?{category:String(category).trim().slice(0,100)}:{}};
+}
 
 // The city repeats a restaurant for each inspection violation. Keep one permit,
 // using its latest inspected name/address when historical variants are present.
@@ -21,7 +26,8 @@ export function restaurantPlaces(rows){
     if(!/^\d+$/.test(id)||!name||name.toLowerCase()==='unknown'||!address||!inside(coordinate))continue;
     const inspected=String(row.latest_inspection??row.inspection_date??'');
     if(records.has(id)&&records.get(id).inspected>=inspected)continue;
-    records.set(id,{inspected,place:{id:'nyc-restaurant-'+id,name,neighborhood:[address,[borough,row.zipcode].filter(Boolean).join(' ')].filter(Boolean).join(' · '),coordinate,selectable:true}});
+    const cuisine=String(row.cuisine_description??'').trim();
+    records.set(id,{inspected,place:{id:'nyc-restaurant-'+id,name,neighborhood:[address,[borough,row.zipcode].filter(Boolean).join(' ')].filter(Boolean).join(' · '),coordinate,selectable:true,...contactDetails(row.phone,cuisine&&!/^(other|not listed)/i.test(cuisine)?cuisine+' restaurant':'Restaurant'),detailsSource:'NYC Open Data'}});
   }
   return [...records.values()].map(record=>record.place).sort((a,b)=>a.id.localeCompare(b.id));
 }
@@ -64,7 +70,7 @@ export function photonPlaces(data,query){
     const coordinate={latitude:c[1],longitude:c[0]};
     if(!inside(coordinate))return [];
     const address=[p.housenumber,p.street].filter(Boolean).join(' ');
-    return [{id:'geo-'+String(p.osm_type??'')+String(p.osm_id??c.join(',')),name:p.name||address||query,neighborhood:[p.name?address:'',p.district||p.city||p.county].filter(Boolean).join(' · '),coordinate,selectable:true}];
+    return [{id:'geo-'+String(p.osm_type??'')+String(p.osm_id??c.join(',')),name:p.name||address||query,neighborhood:[p.name?address:'',p.district||p.city||p.county].filter(Boolean).join(' · '),coordinate,selectable:true,...contactDetails(p.phone,typeof p.osm_value==='string'?p.osm_value.replaceAll('_',' '):undefined),detailsSource:'OpenStreetMap'}];
   });
 }
 
@@ -81,10 +87,10 @@ export function createPlaceSearch({restaurants=[],landmarks=[],dataUpdatedAt=nul
   const cache=new Map(),pending=new Map();
   let restaurantDirectory;
   const cityDirectory=landmarks.map(terms);
-  return async function search(query,{directoryOnly=false}={}){
+  return async function search(query,{directoryOnly=false,broad=false}={}){
     const q=String(query??'').trim().slice(0,160),normalized=normalizePlaceQuery(q);
     if(!normalized)return {places:landmarks,source:'Saved city landmarks'};
-    const key=(directoryOnly?'directory|':'')+normalized;
+    const key=(directoryOnly?'directory|':broad?'broad|':'')+normalized;
     const cached=cache.get(key);if(cached&&cached.until>now())return cached.result;
     if(pending.has(key))return pending.get(key);
     const job=(async()=>{
@@ -94,7 +100,7 @@ export function createPlaceSearch({restaurants=[],landmarks=[],dataUpdatedAt=nul
       let remote=[],unavailable=false;
       // Exact local names need no network round trip. Prefix/address searches
       // also consult Photon so the restaurant directory cannot hide other POIs.
-      if(!exact&&!directoryOnly){
+      if((!exact||broad)&&!directoryOnly){
         const endpoint=new URL('https://photon.komoot.io/api/');
         endpoint.search=new URLSearchParams({q,lat:'40.75',lon:'-73.98',limit:'12',bbox:`${bounds.west},${bounds.south},${bounds.east},${bounds.north}`}).toString();
         try{
@@ -105,7 +111,7 @@ export function createPlaceSearch({restaurants=[],landmarks=[],dataUpdatedAt=nul
         }catch{unavailable=true;}
       }
       if(unavailable&&!local.length&&!saved.length)throw Object.assign(Error('Place search is temporarily unavailable. Please try again.'),{status:503});
-      const result={places:mergePlaces([saved,local,remote],q),source:[...saved.length?['Saved city landmarks']:[],...local.length?[restaurantSource]:[],...exact||directoryOnly?[]:['Photon / OpenStreetMap']].join(' · '),restaurantDataUpdatedAt:dataUpdatedAt,...directoryOnly?{complete:exact}:null,...unavailable?{partial:true}:{}};
+      const result={places:mergePlaces([saved,local,remote],q),source:[...saved.length?['Saved city landmarks']:[],...local.length?[restaurantSource]:[],...(exact&&!broad)||directoryOnly?[]:['Photon / OpenStreetMap']].join(' · '),restaurantDataUpdatedAt:dataUpdatedAt,...directoryOnly?{complete:exact}:null,...unavailable?{partial:true}:{}};
       if(cache.size>=100)cache.delete(cache.keys().next().value);
       cache.set(key,{result,until:now()+(unavailable?15000:300000)});return result;
     })().finally(()=>pending.delete(key));

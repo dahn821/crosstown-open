@@ -110,7 +110,7 @@ export function createCommunityAPI({lookup,restaurants,busKey='',subwayShapeData
   try{
    const url=new URL(request.url),pathname=url.pathname.replace(/^\/\.netlify\/functions\/api(?=\/)/,'/api');
    if(pathname==='/api/ready')return json({ready:true});
-   if(pathname==='/api/places'&&request.method==='GET')return json(await places(url.searchParams.get('q'),{directoryOnly:url.searchParams.get('directory')==='1'}));
+   if(pathname==='/api/places'&&request.method==='GET')return json(await places(url.searchParams.get('q'),{directoryOnly:url.searchParams.get('directory')==='1',broad:url.searchParams.get('broad')==='1'}));
    if(pathname==='/api/bus-corridor'&&request.method==='GET'){
      const query=busCorridorQuery(url.searchParams);
      await feeds(['bus']);

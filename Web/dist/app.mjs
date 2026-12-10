@@ -10,10 +10,14 @@ import {CURRENT_LOCATION_ID,createCurrentLocationLookup} from './current-locatio
 import {deviceLocation} from './location-startup.mjs';
 import {departureOptions,resolveDeparture,canChooseDeparture} from './transit-choices.mjs';
 import {createLiveNavigation} from './live-navigation.mjs';
-import {searchRoutes,createRouteSelection} from './route-search.mjs';
+import {createRouteSelection} from './route-search.mjs';
 import {attachLocationMap} from './location-map.mjs';
 import {attachMapGestures} from './map-gestures.mjs';
 import {attachVectorCamera} from './map-camera.mjs';
+import {createRoutePreparation} from './route-preparation.mjs';
+import {placeInformation} from './place-details.mjs';
+import {createLocalPlaceSearch} from './local-place-search.mjs';
+import {mergeSuggestions} from './place-search-engine.mjs';
 const $=(s,root=document)=>root.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const mins=n=>Math.ceil(n),money=c=>c===0?'Included':new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(c/100),clock=s=>s?new Date(s).toLocaleTimeString('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'2-digit'}):'—';
 const state={origin:null,destination:null,location:{status:'idle'},preferences:defaults(),response:null,selected:0,loading:false,error:null,health:null,places:[],landmarks:[],saved:[],favoritePlaces:[],modal:null,journey:null,timing:{mode:'now',time:null},travelMode:'all',mainView:'directions'};
@@ -21,6 +25,9 @@ const sheet=$('#sheet'),app=$('#app'),preview=$('#journey-preview'),navigationPa
 let searchId=0,searchTimer,placeAbort,toastTimer,map,layers,abort,vehicleMap,vehicleTracking,liveExplore,mobileLayout,navigationMarkers;
 const departureSelections={};let departureRequestKey="";
 const routeSelection=createRouteSelection();
+const routePreparation=createRoutePreparation();
+const localPlaceSearch=createLocalPlaceSearch(),suggestionCache=new Map();
+let placeDetails=null,routeAutoFit=true,mapFitTimer;
 const bikePaceStorage='crosstown.bikePaces.v1';
 try{Object.assign(state.preferences,bikePaces(JSON.parse(localStorage.getItem(bikePaceStorage))));}catch{}
 function lineBadges(leg){
@@ -45,7 +52,7 @@ function clearTrip(){searchId++;abort?.abort();routeSelection.reset();state.load
 const currentLocation=createCurrentLocationLookup({source:deviceLocation,onUpdate:(update,options)=>{
  state.location=update;
  if(update.place){const first=!state.origin;state.origin=update.place;renderRoutes();drawRoute(first);planTrip(options);}
- else {if(update.status==='error'){state.origin=null;clearTrip();drawRoute(false);}renderRoutes();}
+ else {if(update.status==='error'){state.origin=null;clearTrip();drawRoute(false);}renderRoutes();if(placeDetails)preparePlaceRoutes();}
 }});
 function useCurrentLocation(){closeJourney({focus:false});currentLocation.cancel();state.origin=null;state.travelMode='all';clearTrip();if(state.modal?.type==='place'){cancelPlaceSearch();sheet.close();state.modal=null;}currentLocation.request();}
 function refreshTrip(options={}){if(state.origin?.id===CURRENT_LOCATION_ID||!state.origin)return currentLocation.request(options);return planTrip(options);}
@@ -65,6 +72,7 @@ function currentRoutes(){
  return routes.map(route=>resolveDeparture(route,state.response,departureSelections));
 }
 async function planTrip({quiet=false}={}){
+ if(placeDetails){preparePlaceRoutes();return;}
  if(!quiet&&state.journey)closeJourney({focus:false});
  if(!state.origin||!state.destination)return;const key=JSON.stringify([state.origin.id,state.destination.id,state.preferences,state.timing]);if(key!==departureRequestKey){for(const id of Object.keys(departureSelections))delete departureSelections[id];departureRequestKey=key;}const id=++searchId;abort?.abort();abort=new AbortController();state.loading=true;state.error=null;
  if(!quiet){routeSelection.reset();state.response=null;state.selected=0;renderRoutes();drawRoute();}$('[data-action="refresh"]').disabled=true;
@@ -72,7 +80,7 @@ async function planTrip({quiet=false}={}){
   const request={origin:state.origin,destination:state.destination,preferences:state.preferences,...timingPayload(state.timing)};
   // Show ranked comparisons as they arrive, rather than promoting a single
   // first-found itinerary before the comparison has run.
-  const r=await searchRoutes(request,{signal:abort.signal,onProgress:quiet?undefined:result=>{
+  const r=await routePreparation.search(request,{signal:abort.signal,onProgress:quiet?undefined:result=>{
    if(id!==searchId)return;
    const previous=currentRoutes()[state.selected]?.id,initial=!state.response;
    state.response=result;
@@ -117,7 +125,7 @@ function renderRoutes(){
 }
 function initMap(){
  const start=state.origin?.coordinate;
- map=L.map('map',{zoomControl:false,attributionControl:true,minZoom:9,maxZoom:19,zoomSnap:0}).setView(start?[start.latitude,start.longitude]:[40.768,-73.974],start?15:13);
+ map=L.map('map',{zoomControl:false,attributionControl:true,minZoom:8,maxZoom:19,zoomSnap:0}).setView(start?[start.latitude,start.longitude]:[40.768,-73.974],start?15:13);
  attachMapGestures({map});
  let fallbackStarted=false,camera;
  const fallback=()=>{if(fallbackStarted)return;fallbackStarted=true;if(camera){camera.fallbackToRaster();return;}L.tileLayer('/tiles/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).on('load',()=>$('#map').dataset.ready='raster').addTo(map);};
@@ -148,7 +156,8 @@ function initMap(){
  vehicleTracking=attachVehicleTracking({map,L,api,findTrip:vehicleMap.findTrip,onReport:vehicleMap.setTrackingReport,onChange:id=>{
    liveExplore.setTracking(Boolean(id));vehicleMap.setSelectedTrip(id);
  }});
- mobileLayout=attachMobileLayout({map,onFit:()=>drawRoute()});
+ mobileLayout=attachMobileLayout({map,onFit:()=>scheduleMapFit()});
+ map.on('dragstart quickzoomstart rotatestart gesturestart',()=>{routeAutoFit=false;clearTimeout(mapFitTimer);});
  map.on('dragstart quickzoomstart rotatestart',()=>{
   if(!state.journey?.navigator)return;
   state.journey.following=false;
@@ -163,6 +172,7 @@ function drawRoute(fit=true){
  if(!map)return;
  layers.clearLayers();
  if(state.mainView!=='directions')return;
+ if(placeDetails){drawPlace(fit);return;}
  const journey=state.journey,r=journey?.route||currentRoutes()[state.selected],caption=$('#map-caption');
  caption.hidden=!r;
  if(r){
@@ -181,9 +191,74 @@ function drawRoute(fit=true){
   }
   caption.innerHTML=`${icon('check')}<b>Arrive ${clock(r.arrivalTime)}</b> · ${esc(r.dataSummary)} · street time estimated`;
  }
- for(const [p,dest]of [[state.origin,false],[state.destination,true]])if(p)L.marker([p.coordinate.latitude,p.coordinate.longitude],{icon:L.divIcon({className:'pin-container',html:`<div class="route-pin ${dest?'destination':''}"></div>`,iconSize:[21,21],iconAnchor:[10,10]})}).bindTooltip(esc(p.name),{permanent:true,direction:dest?'right':'left',offset:dest?[12,0]:[-12,0],className:'place-tooltip'}).addTo(layers);
- if(fit&&layers.getLayers().length){map.fitBounds(layers.getBounds(),{...mobileLayout.fitPadding(),maxZoom:16,animate:!matchMedia('(prefers-reduced-motion:reduce)').matches});}
+ for(const [p,dest]of [[state.origin,false],[state.destination,true]])if(p)L.marker([p.coordinate.latitude,p.coordinate.longitude],{icon:L.divIcon({className:'pin-container',html:`<div class="route-pin ${dest?'destination':''}"></div>`,iconSize:[21,21],iconAnchor:[10,10]})}).bindTooltip(esc(p.name),{permanent:true,direction:'auto',offset:[4,0],className:'place-tooltip'}).addTo(layers);
+ if(fit){routeAutoFit=true;scheduleMapFit();}
  if(!journey?.navigator)vehicleMap?.refresh();
+}
+function scheduleMapFit(){
+ clearTimeout(mapFitTimer);
+ if(!routeAutoFit||!map||state.mainView!=='directions'||state.journey?.navigator||!mobileLayout?.canFit())return;
+ mapFitTimer=setTimeout(()=>{
+  if(!routeAutoFit||state.mainView!=='directions'||state.journey?.navigator||!mobileLayout.canFit()||!layers.getLayers().length)return;
+  map.fitBounds(layers.getBounds(),{...mobileLayout.fitPadding(),maxZoom:placeDetails?17:18,animate:!matchMedia('(prefers-reduced-motion:reduce)').matches});
+ },90);
+}
+function drawPlace(fit=true){
+ const place=placeDetails.place,point=[place.coordinate.latitude,place.coordinate.longitude];
+ $('#map-caption').hidden=true;
+ L.marker(point,{icon:L.divIcon({className:'pin-container',html:'<div class="place-map-pin">'+icon('pin')+'</div>',iconSize:[38,44],iconAnchor:[19,39]})}).bindTooltip(esc(place.name),{direction:'top',offset:[0,-39],className:'place-tooltip'}).addTo(layers);
+ if(fit){routeAutoFit=true;scheduleMapFit();}
+}
+function showPlaceDetails(place){
+ if(!place)return;
+ clearTimeout(placeDetails?.expiryTimer);
+ const query=$('#place-query')?.value||placeDetails?.query||'';
+ cancelPlaceSearch();
+ if(state.journey)closeJourney({focus:false});
+ setMainView('directions');
+ searchId++;abort?.abort();state.loading=false;$('[data-action="refresh"]').disabled=false;
+ placeDetails={place,query};
+ sheet.close();state.modal=null;
+ app.dataset.placeView='true';
+ $('#results-card').dataset.content='place';$('#route-options').hidden=true;
+ const info=placeInformation(place),saved=state.favoritePlaces.some(item=>item.place.id===place.id);
+ const panel=$('#place-preview');panel.hidden=false;
+ panel.innerHTML=`<header class="place-header"><div><p>${esc(info.category)}</p><h2 id="place-title" tabindex="-1">${esc(place.name)}</h2></div><div class="place-header-actions"><button class="journey-button" data-action="place-size" aria-label="Resize place details">${icon('chevron')}</button><button class="journey-button" data-action="place-close" aria-label="Close place details">${icon('close')}</button></div></header>
+  <div class="place-actions"><button class="primary" data-action="place-directions">${icon('explore')} Directions</button><button class="place-action" data-action="place-save" aria-label="${saved?'Edit saved place':'Save this place'}">${icon('bookmark')} ${saved?'Saved':'Save'}</button><a class="place-action" href="${esc(info.mapsURL)}" target="_blank" rel="noopener noreferrer">${icon('star')} Reviews</a></div>
+  <div class="place-information"><p class="place-info-row">${icon('pin')}<span>${esc(info.address)}</span></p>
+   ${info.phone?`<a class="place-info-row" href="${esc(info.phone.href)}">${icon('phone')}<span>${esc(info.phone.label)}</span></a>`:''}
+   ${info.website?`<a class="place-info-row" href="${esc(info.website)}" target="_blank" rel="noopener noreferrer">${icon('arrow')}<span>Website</span></a>`:''}
+   <a class="place-info-row" href="${esc(info.mapsURL)}" target="_blank" rel="noopener noreferrer">${icon('star')}<span>View reviews and more details on Google Maps ${icon('arrow')}</span></a>
+   ${place.detailsSource?`<p class="place-source">Place details: ${esc(place.detailsSource)}</p>`:''}</div>
+  <footer class="place-footer"><button class="text-button" data-action="place-back">${icon('back')} Back to search</button><span id="place-route-status" role="status"></span></footer>`;
+ mobileLayout.showPlace();
+ drawRoute();preparePlaceRoutes();$('#place-title').focus({preventScroll:true});
+}
+function preparePlaceRoutes(){
+ const current=placeDetails;if(!current)return;
+ const status=$('#place-route-status');
+ if(!state.origin){routePreparation.cancel();status.textContent=state.location.status==='loading'?'Finding your location…':'Choose a start for directions';return;}
+ const request={origin:state.origin,destination:current.place,preferences:state.preferences,...timingPayload(state.timing)};
+ routePreparation.prepare(request,update=>{
+  if(placeDetails!==current)return;
+  clearTimeout(current.expiryTimer);
+  status.textContent=update.status==='ready'?(update.result.routes.length?'Directions ready':'Open Directions to adjust limits'):update.status==='error'?'Open Directions to retry':'Preparing directions…';
+  if(update.status==='ready')current.expiryTimer=setTimeout(()=>{if(placeDetails===current)status.textContent='Directions will refresh departures';},update.remainingMs);
+ });
+}
+function closePlaceDetails({cancel=true,fit=true}={}){
+ if(!placeDetails)return;
+ clearTimeout(placeDetails.expiryTimer);
+ placeDetails=null;if(cancel)routePreparation.cancel();
+ delete app.dataset.placeView;$('#place-preview').hidden=true;
+ journeyView('');renderRoutes();mobileLayout.showRoutes();drawRoute(fit);
+}
+function openPlaceDirections(){
+ if(!placeDetails)return;
+ const destination=placeDetails.place;
+ closePlaceDetails({cancel:false,fit:false});
+ state.destination=destination;state.travelMode='all';clearTrip();renderRoutes();
+ if(state.origin)planTrip();else{drawRoute();currentLocation.request();}
 }
 function updateFreshness(){const generated=state.response?.generatedAt,age=generated?Math.max(0,Math.floor((Date.now()-Date.parse(generated))/1000)):null,fresh=age!=null&&age<180&&!state.error;$('#freshness').innerHTML=`<i class="status-dot ${fresh?'live':''}"></i>${age==null?'No trip checked yet':age<60?`Checked ${age}s ago`:`Checked ${Math.floor(age/60)}m ago${fresh?'':' · refresh needed'}`}`;const f=state.health?.feeds;$('#source-light').classList.toggle('live',Boolean(f?.subway?.some(s=>!s.stale)&&!f?.bikes?.stale));}
 function openSheet(title,body,footer='',actions=''){if(sheet.open)sheet.close();sheet.innerHTML=`<div class="dialog-header"><h2 id="sheet-title">${esc(title)}</h2><div class="detail-actions">${actions}<button class="close" data-action="close" aria-label="Close">${icon('close')}</button></div></div><div class="dialog-body">${body}</div>${footer?`<div class="dialog-footer">${footer}</div>`:''}`;sheet.showModal();}
@@ -212,7 +287,7 @@ function showPlaceMatches(places,message=''){
  $('#place-results').innerHTML=places.map((p,i)=>`<div class="place-result-row"><button class="place-result" data-select-place="${i}">${icon('pin')}<span><strong>${esc(p.name)}</strong><small>${esc(p.neighborhood)}</small></span>${icon('arrow')}</button>${state.modal.endpoint==='favorite'?'':`<button class="place-bookmark" data-favorite-result="${i}" aria-label="Save ${esc(p.name)}">${icon('bookmark')}</button>`}</div>`).join('');
  $('#place-status').textContent=message;
 }
-async function findPlaces(query){
+function findPlaces(query){
  cancelPlaceSearch();
  const q=query.trim(),controller=new AbortController();
  placeAbort=controller;
@@ -220,24 +295,47 @@ async function findPlaces(query){
  renderPlaceFavorites(q);
  if(!q&&state.landmarks.length){showPlaceMatches(state.landmarks);return;}
  if(q.length===1){showPlaceMatches([],'Enter at least two characters.');return;}
- const path='/places?q='+encodeURIComponent(q);
- showPlaceMatches([],'Searching NYC…');
- try{
-  if(q&&!/^\d/.test(q)){
-   const nearby=await api(path+'&directory=1',options);
-   if(!active())return;
-   if(nearby.complete!==false){showPlaceMatches(nearby.places,nearby.places.length?'':'No matches in NYC. Try a street address or landmark.');return;}
-   if(nearby.places.length)showPlaceMatches(nearby.places,'Checking other places…');
-  }
-  const result=await api(path,options);
+ const path='/places?q='+encodeURIComponent(q),key=q.toLowerCase(),cached=suggestionCache.get(key);
+ if(cached&&Date.now()-cached.at<60000){showPlaceMatches(cached.places);return;}
+ const center=map?.getCenter(),near=state.origin?.coordinate||(center?{latitude:center.lat,longitude:center.lng}:undefined);
+ let local=[],remote=[],localDone=false,remoteDone=false,unavailable=false;
+ const display=()=>{
   if(!active())return;
-  if(!q)state.landmarks=result.places;
-  showPlaceMatches(result.places,result.places.length?'':'No matches in NYC. Try a street address or landmark.');
- }catch(e){if(active())$('#place-status').textContent=e.message;}
+  const places=mergeSuggestions([local,remote],q,near);
+  const complete=localDone&&remoteDone;
+  showPlaceMatches(places,places.length?(unavailable?'Showing local matches.':''):!complete?'Searching NYC…':unavailable?'Search is temporarily unavailable. Try again.':'No matches in NYC. Try a street address or landmark.');
+  if(complete&&!unavailable){if(suggestionCache.size>=50)suggestionCache.delete(suggestionCache.keys().next().value);suggestionCache.set(key,{at:Date.now(),places});}
+ };
+ showPlaceMatches([],'Searching NYC…');
+ if(q){
+  localPlaceSearch.search(q,near).then(result=>{
+   if(!active())return;
+   localDone=true;local=mergeSuggestions([local,result.places],q,near);
+   if(result.elapsedMs!=null)$('#place-results').dataset.localSearchMs=result.elapsedMs;
+   display();
+  });
+ }
+ // Ask for broader addresses in parallel, without waiting for the on-device
+ // directory or stopping at an exact restaurant-name match.
+ searchTimer=setTimeout(async()=>{
+  if(q&&!localPlaceSearch.ready){
+   api(path+'&directory=1',options).then(result=>{if(active()){local=mergeSuggestions([local,result.places],q,near);display();}},()=>{});
+  }
+  try{
+   const result=await api(path+(q?'&broad=1':''),options);
+   if(!active())return;
+   remote=result.places;remoteDone=true;unavailable=Boolean(result.partial);
+   if(!q){state.landmarks=remote;localDone=true;}
+   display();
+  }catch{if(active()){remoteDone=true;unavailable=true;display();}}
+ },100);
 }
+
 function selectEndpoint(place,endpoint){
  if(!place||!endpoint)return;
  if(endpoint==='favorite'){nameFavorite(place,endpoint);return;}
+ if(endpoint==='destination'){showPlaceDetails(place);return;}
+ if(placeDetails)closePlaceDetails();
  cancelPlaceSearch();
  setMainView('directions');
  const other=endpoint==='origin'?'destination':'origin';
@@ -260,6 +358,7 @@ function updateFavorites(next){
  catch{toast('This browser couldn’t update saved places.');return false;}
 }
 function returnToPlaceSearch({endpoint,query}){
+ if(endpoint==='place-details'){if(placeDetails)showPlaceDetails(placeDetails.place);return;}
  if(endpoint==='favorite'){savedTrips();return;}
  choosePlace(endpoint,query);
 }
@@ -353,6 +452,7 @@ function journeyLeg(r,leg,index){
 function fitJourneyLeg(index){
  const leg=state.journey?.route?.legs[index];
  if(!leg?.coordinates?.length)return;
+ routeAutoFit=false;clearTimeout(mapFitTimer);
  mobileLayout.showMap();
  const bounds=L.latLngBounds(leg.coordinates.map(point=>[point.latitude,point.longitude]));
  map.fitBounds(bounds,{...mobileLayout.fitPadding(),maxZoom:17,animate:!matchMedia('(prefers-reduced-motion:reduce)').matches});
@@ -593,6 +693,7 @@ async function refreshDetail(){
  else{closeJourney();toast('This connection changed. Choose a current route.');}
 }
 function setMainView(view){
+ if(view!=='directions'&&placeDetails)closePlaceDetails({fit:false});
  if(state.mainView===view||state.journey?.navigator)return;
  vehicleTracking.close();
  if(state.journey)closeJourney({focus:false});
@@ -618,7 +719,7 @@ document.addEventListener('click',event=>{
  if(b.dataset.departureChoice){const option=state.response?.alternativeRoutes?.[b.dataset.departureChoice];if(!option||!canChooseDeparture(option)){toast('Refresh for current, reachable departures.');return;}departureSelections[option.groupId]=option.choiceId;const selected={...option,id:option.groupId};renderRoutes();detail(selected);toast('Departure selected. Arrival and transfers updated.');return;}
  if(b.dataset.liveView){setMainView(b.dataset.liveView);return;}
  if(b.dataset.action==='refresh-detail'){refreshDetail();return;}
- if(b.matches('.brand')){event.preventDefault();setMainView('directions');return;}
+ if(b.matches('.brand')){event.preventDefault();closePlaceDetails({fit:false});setMainView('directions');return;}
  if(b.dataset.travelMode){routeSelection.reset();state.travelMode=b.dataset.travelMode;state.selected=0;renderRoutes();mobileLayout.showRoutes();drawRoute();return;}
  if(b.dataset.priority){state.preferences.priority=b.dataset.priority;planTrip();return;}
  if(b.dataset.place){choosePlace(b.dataset.place);return;}
@@ -635,12 +736,17 @@ document.addEventListener('click',event=>{
  }
  if(b.dataset.guidanceMap!=null){
   const point=state.journey?.route.legs[Number(b.dataset.guidanceMap)]?.stationGuidance?.[b.dataset.guidanceKind];
-  if(point){mobileLayout.showMap();map.setView([point.coordinate.latitude,point.coordinate.longitude],18);L.popup().setLatLng([point.coordinate.latitude,point.coordinate.longitude]).setContent(esc(point.name)).openOn(map);}
+  if(point){routeAutoFit=false;clearTimeout(mapFitTimer);mobileLayout.showMap();map.setView([point.coordinate.latitude,point.coordinate.longitude],18);L.popup().setLatLng([point.coordinate.latitude,point.coordinate.longitude]).setContent(esc(point.name)).openOn(map);}
   return;
  }
- if(b.dataset.saved!=null){setMainView('directions');currentLocation.cancel();state.location={status:'idle'};const s=state.saved[Number(b.dataset.saved)];state.origin=s.origin;state.destination=s.destination;state.preferences={...defaults(),...s.preferences,...bikePaces(state.preferences)};state.travelMode='all';state.timing={mode:'now',time:null};sheet.close();state.modal=null;if(state.origin.id===CURRENT_LOCATION_ID)useCurrentLocation();else planTrip();return;}
+ if(b.dataset.saved!=null){closePlaceDetails({fit:false});setMainView('directions');currentLocation.cancel();state.location={status:'idle'};const s=state.saved[Number(b.dataset.saved)];state.origin=s.origin;state.destination=s.destination;state.preferences={...defaults(),...s.preferences,...bikePaces(state.preferences)};state.travelMode='all';state.timing={mode:'now',time:null};sheet.close();state.modal=null;if(state.origin.id===CURRENT_LOCATION_ID)useCurrentLocation();else planTrip();return;}
  if(b.dataset.removeSaved!=null){state.saved.splice(Number(b.dataset.removeSaved),1);try{localStorage.setItem('crosstown.saved.v2',JSON.stringify(state.saved));savedTrips();}catch{toast('Couldn’t update saved trips.');}return;}
  switch(b.dataset.action){
+  case'place-close':closePlaceDetails();break;
+  case'place-size':mobileLayout.resizeJourney();break;
+  case'place-back':{const query=placeDetails?.query||'';closePlaceDetails();choosePlace('destination',query);break;}
+  case'place-directions':openPlaceDirections();break;
+  case'place-save':nameFavorite(placeDetails?.place,'place-details');break;
   case'journey-back':closeJourney();break;
   case'journey-size':mobileLayout.resizeJourney();break;
   case'navigate':startNavigation();break;
@@ -656,7 +762,7 @@ document.addEventListener('click',event=>{
   case'current-location':useCurrentLocation();break;
   case'refresh':refreshTrip();break;
   case'swap':currentLocation.cancel();state.location={status:'idle'};state.travelMode='all';[state.origin,state.destination]=[state.destination,state.origin];refreshTrip();break;
-  case'fit':drawRoute();break;
+  case'fit':mobileLayout.showRoutes();routeAutoFit=true;scheduleMapFit();break;
   case'north':map.setBearing?.(0);break;
   case'sources':sources();break;
   case'bus-setup':busSetup();break;
@@ -672,7 +778,7 @@ document.addEventListener('input',event=>{
   cancelPlaceSearch();
   const value=x.value.trim();
   if(value.length<2)findPlaces(value);
-  else{renderPlaceFavorites(value);showPlaceMatches([],'Searching NYC…');searchTimer=setTimeout(()=>findPlaces(value),150);}
+  else findPlaces(value);
  }
  if(x.type==='range'){const out=$(`[data-output="${x.name}"]`);if(out)out.textContent=x.name==='maxFareCents'?money(Number(x.value)):x.value+x.dataset.unit;}
 });
@@ -689,4 +795,4 @@ openLinkedBikePaces();
 window.addEventListener('hashchange',openLinkedBikePaces);
 try{const [d,health]=await Promise.all([api('/places'),api('/health?feeds=plan')]);state.landmarks=d.places;state.health=health;if(['community','resident'].includes(health.router.mode)){app.dataset.hosted='true';if(health.router.mode==='community')map.attributionControl.addAttribution('<a href="https://transitous.org/sources/" target="_blank" rel="noopener">Transitous</a>');}else state.destination??=d.places.find(p=>p.id==='ues')??d.places[1];renderRoutes();if(new URLSearchParams(location.search).get('setup')==='bus-time'&&state.health.localSetupAvailable)busSetup();await planTrip();}catch(e){state.loading=false;state.error=e.message;renderRoutes();}
 setInterval(()=>{updateFreshness();if(document.hidden)return;if(state.mainView==='directions'&&state.health?.router?.ready&&state.health.router.mode!=='community'&&!sheet.open&&!state.journey&&!state.loading&&state.origin)refreshTrip({quiet:true});},30000);
-window.addEventListener('resize',()=>{map?.invalidateSize();drawRoute(false);});
+window.addEventListener('resize',()=>{map?.invalidateSize();drawRoute(false);scheduleMapFit();});

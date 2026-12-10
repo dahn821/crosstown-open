@@ -1,4 +1,5 @@
 // A draggable route sheet leaves the street map available while comparing trips.
+import {mapFramePadding} from './map-framing.mjs';
 export function attachMobileLayout({map,onFit}){
   const media=matchMedia('(max-width:700px)'),card=document.querySelector('#results-card');
   const grip=card.querySelector('.sheet-grip'),toggle=card.querySelector('[data-action="sheet-size"]');
@@ -8,11 +9,11 @@ export function attachMobileLayout({map,onFit}){
     const style=getComputedStyle(card),safe=parseFloat(style.paddingBottom)||0;
     const bottom=parseFloat(style.bottom)||0;
     const navigation=card.dataset.content==='navigation';
-    const preview=card.dataset.content==='preview';
+    const preview=card.dataset.content==='preview'||card.dataset.content==='place';
     const top=preview?Math.max(78,innerHeight*.12):
       document.querySelector(navigation?'#navigation-prompt':'.search-card').getBoundingClientRect().bottom+12;
     const full=Math.max(200,innerHeight-top-bottom);
-    const peek=navigation?152:preview?222:128;
+    const peek=navigation?152:preview?232:128;
     return {peek:peek+safe,half:Math.min(full,Math.max(280,innerHeight*(preview ? .49 : .43))),full};
   }
   function setSnap(value){
@@ -63,15 +64,23 @@ export function attachMobileLayout({map,onFit}){
   map.on('dragstart quickzoomstart rotatestart',()=>{if(media.matches&&card.dataset.content!=='navigation')setSnap('peek');});
   new ResizeObserver(()=>{
     document.documentElement.style.setProperty('--results-height',card.getBoundingClientRect().height+'px');
+    onFit();
   }).observe(card);
+  const search=document.querySelector('.search-card');
+  new ResizeObserver(()=>onFit()).observe(search);
   const resize=()=>setSnap(snap);media.addEventListener('change',resize);window.addEventListener('resize',resize);
   setSnap('peek');
-  return {showRoutes:()=>{if(media.matches)setSnap('half');},showMap:()=>{if(media.matches)setSnap('peek');},showNavigation:()=>{if(media.matches)setSnap('peek');},resizeJourney(){if(media.matches)setSnap(snap==='full'?'half':'full');},fitPadding(){
-    if(!media.matches)return {paddingTopLeft:[430,95],paddingBottomRight:[65,85]};
-    if(snap==='full')setSnap('peek');
-    const top=card.dataset.content==='preview'?44:
-      document.querySelector(card.dataset.content==='navigation'?'#navigation-prompt':'.search-card').getBoundingClientRect().bottom;
-    const bottom=parseFloat(getComputedStyle(card).bottom)||0;
-    return {paddingTopLeft:[24,top+20],paddingBottomRight:[65,points()[snap]+bottom+24]};
+  return {canFit:()=>!media.matches||snap!=='full',showRoutes:()=>{if(media.matches)setSnap('half');},showPlace:()=>{if(media.matches)setSnap('half');},showMap:()=>{if(media.matches)setSnap('peek');},showNavigation:()=>{if(media.matches)setSnap('peek');},resizeJourney(){if(media.matches)setSnap(snap==='full'?'half':'full');},fitPadding(){
+    const bounds=map.getContainer().getBoundingClientRect();
+    const visible=selector=>{
+      const node=document.querySelector(selector);
+      return node?.getClientRects().length&&getComputedStyle(node).visibility!=='hidden'?node.getBoundingClientRect():null;
+    };
+    const top=Math.max(0,...(media.matches?['.map-tabs','.search-card','#navigation-prompt']:['.map-tabs','#navigation-prompt']).map(selector=>(visible(selector)?.bottom??bounds.top)-bounds.top));
+    const sheet=visible('#results-card');
+    return mapFramePadding({width:bounds.width,height:bounds.height,top,
+      bottom:media.matches&&sheet?bounds.bottom-sheet.top:48,
+      left:!media.matches&&sheet?sheet.right-bounds.left:0,
+      right:media.matches?34:40});
   }};
 }

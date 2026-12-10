@@ -119,6 +119,7 @@ export function attachVectorCamera({map,L,VectorMap,style,onReady=()=>{},onBeari
   on('dragend',()=>map.fire('dragend'));
   on('rotatestart',()=>map.fire('rotatestart'));
   on('rotateend',()=>map.fire('rotateend'));
+  on('zoomstart',event=>{if(event.originalEvent)map.fire('gesturestart');});
   on('resize',()=>{original.invalidateSize.call(map,{pan:false});sync();});
   on('idle',()=>{updateAttribution();onReady(raster?'raster':'vector');});
   on('error',onError);

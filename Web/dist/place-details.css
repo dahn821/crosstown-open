@@ -1,0 +1,32 @@
+.place-preview { display:flex; flex-direction:column; min-height:0; flex:1; }
+.place-header { display:flex; align-items:start; justify-content:space-between; gap:12px; padding:5px 17px 9px; }
+.place-header-actions { display:flex; gap:4px; }
+.place-header p { color:#587280; font-size:12px; margin-bottom:5px; }
+.place-header h2 { font-size:25px; font-weight:720; line-height:1.15; letter-spacing:-.5px; overflow-wrap:anywhere; }
+.place-header .journey-button { border-radius:50%; background:#f1f4f6; flex-shrink:0; padding:0; }
+.place-actions { display:flex; flex-shrink:0; gap:7px; padding:6px 17px 15px; border-bottom:1px solid var(--line); }
+.place-actions .primary,.place-action { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:0 13px; min-height:44px; font-size:13px; white-space:nowrap; border-radius:24px; }
+.place-action { text-decoration:none; color:#244d83; border:1px solid #d7e2f1; background:#f7faff; }
+.place-action .icon { width:17px; height:17px; }
+.place-information { flex:1; min-height:0; overflow:auto; padding:8px 18px; overscroll-behavior:contain; }
+.place-info-row { display:flex; gap:12px; align-items:center; padding:12px 0; min-height:48px; line-height:1.4; color:#294958; text-decoration:none; border-bottom:1px solid #edf1f4; }
+.place-info-row>.icon { width:19px; height:19px; color:#527084; }
+.place-info-row span { overflow-wrap:anywhere; }
+.place-info-row span .icon { width:13px; height:13px; }
+.place-source { color:#72828c; font-size:11px; padding:12px 0; }
+.place-footer { display:flex; align-items:center; gap:8px; justify-content:space-between; padding:4px 15px; border-top:1px solid var(--line); flex-shrink:0; }
+.place-footer .text-button { display:flex; gap:4px; align-items:center; min-height:40px; font-size:12px; }
+#place-route-status { color:#59727f; font-size:11px; text-align:right; }
+.place-map-pin { width:38px; height:38px; display:grid; place-items:center; color:#fff; background:#d9463c; border:3px solid white; border-radius:50% 50% 50% 8px; transform:rotate(-45deg); box-shadow:0 2px 9px #122c4855; }
+.place-map-pin .icon { transform:rotate(45deg); width:22px; height:22px; }
+.place-tooltip { max-width:min(200px,40vw); overflow:hidden; text-overflow:ellipsis; }
+#app[data-place-view] .search-card,#app[data-place-view] .vehicle-map-control,#app[data-place-view] .mobile-map-toggle { display:none; }
+@media (max-width:700px) {
+  #app[data-place-view] .utilities { top:calc(70px + env(safe-area-inset-top)); }
+  .place-header h2 { font-size:24px; }
+  .place-footer { padding-bottom:0; }
+}
+@media (prefers-reduced-motion:reduce) { .results-card { transition:none; } }
+
+[data-action="place-size"] .icon { transform:rotate(-90deg); }
+[data-sheet-state="full"] [data-action="place-size"] .icon { transform:rotate(90deg); }

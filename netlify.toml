@@ -26,3 +26,8 @@
     X-Content-Type-Options = "nosniff"
     X-Robots-Tag = "noindex, noarchive"
     Referrer-Policy = "strict-origin-when-cross-origin"
+
+[[headers]]
+  for = "/place-index-*.json.gz"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
