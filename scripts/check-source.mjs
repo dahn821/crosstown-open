@@ -22,6 +22,7 @@ const required = [
   'Web/dist/place-index-info.mjs',
   'Web/dist/location-map.mjs',
   'Web/dist/map-gestures.mjs',
+  'Web/dist/sheet-gestures.mjs',
   'Web/dist/map-camera.mjs',
   'Web/dist/map-camera.css',
   'Web/dist/journey.css',
@@ -30,6 +31,7 @@ const required = [
   'Web/dist/manifest.webmanifest',
   'scripts/serve-map-check.mjs',
   'Web/tests/browser/fixtures/map-camera.html',
+  'Web/tests/browser/fixtures/sheet.html',
 ];
 
 await Promise.all(required.map(name => access(new URL(name, root))));

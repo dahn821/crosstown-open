@@ -27,7 +27,8 @@
   .tool,.tool.square { width:44px; min-height:44px; border-radius:50%; background:#fffffff2; box-shadow:0 2px 10px #16303b1a; }
   .tool .icon { width:20px; height:20px; }
   .results-card { position:absolute; bottom:0; left:0; right:0; height:var(--drag-height,var(--sheet-height,128px)); max-height:none; margin:0; border-radius:24px 24px 0 0; padding-bottom:env(safe-area-inset-bottom); transition:height .22s ease; box-shadow:0 -3px 24px #16303b1c; }
-  .results-card[data-dragging] { transition:none; }
+  .results-card,.results-card * { touch-action:pan-x pinch-zoom; }
+  .results-card[data-dragging] { transition:none; user-select:none; }
   .sheet-grip { min-height:22px; touch-action:none; cursor:grab; }
   .sheet-grip i { background:#b8c4cd; width:36px; }
   .results-top { min-height:48px; padding:0 16px 6px; flex-shrink:0; gap:6px; }

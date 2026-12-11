@@ -1,10 +1,11 @@
 // A draggable route sheet leaves the street map available while comparing trips.
 import {mapFramePadding} from './map-framing.mjs';
+import {attachSheetGestures} from './sheet-gestures.mjs';
 export function attachMobileLayout({map,onFit}){
   const media=matchMedia('(max-width:700px)'),card=document.querySelector('#results-card');
   const grip=card.querySelector('.sheet-grip'),toggle=card.querySelector('[data-action="sheet-size"]');
   const mapToggle=document.querySelector('[data-action="map-view"]');
-  let snap='peek',drag,ignoreClick=false;
+  let snap='peek';
   function points(){
     const style=getComputedStyle(card),safe=parseFloat(style.paddingBottom)||0;
     const bottom=parseFloat(style.bottom)||0;
@@ -30,47 +31,22 @@ export function attachMobileLayout({map,onFit}){
     else card.style.removeProperty('--sheet-height');
   }
   grip.addEventListener('click',event=>{
-    event.stopPropagation();if(ignoreClick){ignoreClick=false;return;}
+    event.stopPropagation();
     setSnap(snap==='peek'?'half':'peek');
   });
   toggle.addEventListener('click',()=>setSnap(snap==='full'?'half':'full'));
   mapToggle.addEventListener('click',()=>{setSnap(snap==='peek'?'half':'peek');if(snap==='peek')onFit();});
-  grip.addEventListener('pointerdown',event=>{
-    if(!media.matches)return;
-    ignoreClick=false;drag={y:event.clientY,height:card.getBoundingClientRect().height,moved:false};
-    grip.setPointerCapture(event.pointerId);
-  });
-  grip.addEventListener('pointermove',event=>{
-    if(!drag)return;const delta=drag.y-event.clientY;
-    if(Math.abs(delta)>8)drag.moved=true;
-    if(!drag.moved)return;
-    const p=points();card.dataset.dragging='true';
-    card.style.setProperty('--drag-height',Math.max(p.peek,Math.min(p.full,drag.height+delta))+'px');
-  });
-  function endDrag(event){
-    if(!drag)return;
-    const moved=drag.moved;
-    if(drag.moved){
-      const height=card.getBoundingClientRect().height,p=points();
-      setSnap(Object.keys(p).sort((a,b)=>Math.abs(p[a]-height)-Math.abs(p[b]-height))[0]);
-    }
-    if(grip.hasPointerCapture(event.pointerId))grip.releasePointerCapture(event.pointerId);
-    drag=null;ignoreClick=moved;
-    // A swipe must not also activate the following synthetic click.
-    if(moved)setTimeout(()=>ignoreClick=false,0);
-  }
-  grip.addEventListener('pointerup',endDrag);
-  grip.addEventListener('pointercancel',()=>{drag=null;setSnap(snap);});
-  map.on('dragstart quickzoomstart rotatestart',()=>{if(media.matches&&card.dataset.content!=='navigation')setSnap('peek');});
+  const gestures=attachSheetGestures({card,isMobile:()=>media.matches,getPoints:points,getSnap:()=>snap,setSnap});
+  map.on('dragstart quickzoomstart rotatestart',()=>{if(media.matches&&card.dataset.content!=='navigation'){gestures.cancel();setSnap('peek');}});
   new ResizeObserver(()=>{
     document.documentElement.style.setProperty('--results-height',card.getBoundingClientRect().height+'px');
     onFit();
   }).observe(card);
   const search=document.querySelector('.search-card');
   new ResizeObserver(()=>onFit()).observe(search);
-  const resize=()=>setSnap(snap);media.addEventListener('change',resize);window.addEventListener('resize',resize);
+  const resize=()=>{gestures.cancel();setSnap(snap);};media.addEventListener('change',resize);window.addEventListener('resize',resize);
   setSnap('peek');
-  return {canFit:()=>!media.matches||snap!=='full',showRoutes:()=>{if(media.matches)setSnap('half');},showPlace:()=>{if(media.matches)setSnap('half');},showMap:()=>{if(media.matches)setSnap('peek');},showNavigation:()=>{if(media.matches)setSnap('peek');},resizeJourney(){if(media.matches)setSnap(snap==='full'?'half':'full');},fitPadding(){
+  return {canFit:()=>!media.matches||snap!=='full',showRoutes:()=>{if(media.matches&&!card.hasAttribute('data-dragging'))setSnap('half');},showPlace:()=>{if(media.matches)setSnap('half');},showMap:()=>{if(media.matches)setSnap('peek');},showNavigation:()=>{if(media.matches)setSnap('peek');},resizeJourney(){if(media.matches)setSnap(snap==='full'?'half':'full');},fitPadding(){
     const bounds=map.getContainer().getBoundingClientRect();
     const visible=selector=>{
       const node=document.querySelector(selector);

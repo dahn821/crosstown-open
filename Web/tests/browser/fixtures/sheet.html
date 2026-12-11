@@ -1,0 +1,49 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Crosstown sheet gesture checks</title>
+<link rel="stylesheet" href="/dist/styles.css"><link rel="stylesheet" href="/dist/mobile.css"><link rel="stylesheet" href="/dist/journey.css"><link rel="stylesheet" href="/dist/place-details.css">
+<style>#map{position:fixed;inset:0;background:linear-gradient(35deg,#dce8e6,#edf1f4)}#checks{position:fixed;z-index:2000;top:9px;left:9px;right:9px;max-height:27vh;overflow:auto;padding:10px 13px;background:#fffffff5;border-radius:12px;box-shadow:var(--shadow);font-size:12px}#checks button{padding:10px;border-radius:10px;background:#2454d8;color:white;margin-top:5px}#check-result{white-space:pre-line;font-size:11px;margin-top:6px}.place-info-row{min-height:48px}.place-header h2{font-size:22px}</style>
+<div id="checks"><strong>Crosstown · sheet gesture checks</strong><p>Isolated UI fixture. No routes, location or live data are requested.</p><button id="run">Check sheet dragging</button><div id="check-result" role="status">Ready</div></div>
+<div id="app" data-place-view="true"><main id="map"></main><section class="planner"><div class="search-card">Search controls</div>
+<div class="results-card" id="results-card" data-content="place"><button class="sheet-grip" aria-label="Sheet size"><i></i></button><div id="route-options" hidden><button data-action="sheet-size">Size</button></div>
+<section class="place-preview"><header class="place-header"><div><p>Gesture test place</p><h2>Drag from this title</h2></div></header><div class="place-actions"><button id="action" class="primary">Directions test</button><button id="second" class="place-action">Save test</button></div><div class="place-information" id="scrollable"><div id="rows"></div><input id="input" type="range" aria-label="Native input test"></div><footer class="place-footer">Expanded content keeps scrolling.</footer></section></div></section>
+<div class="map-actions"><button data-action="map-view"><span>Show routes</span></button></div></div>
+<script type="module">
+import {attachMobileLayout} from '/dist/mobile-layout.mjs';
+const card=document.querySelector('#results-card'),body=document.querySelector('#scrollable'),action=document.querySelector('#action'),result=document.querySelector('#check-result');
+document.querySelector('#rows').innerHTML=Array.from({length:45},(_,index)=>`<p class="place-info-row">Content row ${index+1}</p>`).join('');
+const map={on(){},getContainer:()=>document.querySelector('#map')};
+const layout=attachMobileLayout({map,onFit(){}});
+let clicks=0;action.addEventListener('click',()=>clicks++);
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms)),paint=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+const send=(type,target,x,y,extra={})=>{const event=new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:1,pointerType:'touch',isPrimary:true,button:0,clientX:x,clientY:y,...extra});target.dispatchEvent(event);return event;};
+const click=()=>{const event=new MouseEvent('click',{bubbles:true,cancelable:true,detail:1});action.dispatchEvent(event);return event;};
+const assert=(value,message)=>{if(!value)throw Error(message);};
+async function fresh(full=false){layout.showPlace();if(full)layout.resizeJourney();body.scrollTop=0;await pause(260);}
+document.querySelector('#run').onclick=async()=>{
+ const done=[];document.querySelector('#run').disabled=true;
+ try{
+  await fresh();const before=card.getBoundingClientRect().height;
+  send('pointerdown',body,120,650);send('pointermove',body,120,250);await pause(120);send('pointerup',body,120,250);await pause(260);
+  assert(card.dataset.sheetState==='full'&&card.getBoundingClientRect().height>before+100,'Content drag did not expand the sheet');done.push('PASS · Dragging content expands the sheet');
+  await fresh(true);send('pointerdown',action,100,300);send('pointermove',action,100,900);send('pointerup',action,100,900);const swallowed=click();await pause(260);
+  assert(card.dataset.sheetState==='peek'&&swallowed.defaultPrevented&&clicks===0,'Dragging a button activated it or failed to collapse');done.push('PASS · Button drags collapse without accidental activation');
+  send('pointerdown',action,100,700);send('pointerup',action,100,700);click();assert(clicks===1,'An ordinary tap stopped working');done.push('PASS · Ordinary button taps still work');
+  await fresh(true);body.scrollTop=160;const height=card.getBoundingClientRect().height;
+  send('pointerdown',body,110,350);send('pointermove',body,110,450);assert(body.scrollTop<70&&Math.abs(card.getBoundingClientRect().height-height)<2,'Scrolling content collapsed too early');
+  send('pointermove',body,110,800);await pause(120);send('pointerup',body,110,800);await pause(260);
+  assert(body.scrollTop===0&&card.dataset.sheetState!=='full','The same gesture did not hand off from scrolling to collapsing');done.push('PASS · Content reaches its top before the sheet lowers');
+  await fresh();const half=card.getBoundingClientRect().height;
+  send('pointerdown',action,80,500);const horizontal=send('pointermove',action,220,510);send('pointerup',action,220,510);
+  assert(!horizontal.defaultPrevented&&Math.abs(card.getBoundingClientRect().height-half)<2,'Horizontal swipe was captured');done.push('PASS · Horizontal swipes remain available');
+  const input=document.querySelector('#input');send('pointerdown',input,90,650);const inputMove=send('pointermove',input,90,350);send('pointerup',input,90,350);
+  assert(!inputMove.defaultPrevented,'A native form control was intercepted');done.push('PASS · Native form controls remain available');
+  send('pointerdown',body,120,650);send('pointermove',body,120,400);send('pointercancel',body,120,400);await pause(260);
+  assert(card.dataset.sheetState==='half'&&!card.hasAttribute('data-dragging'),'Cancellation left the sheet mid-drag');done.push('PASS · Cancellation restores the sheet');
+  await fresh(true);send('pointerdown',body,120,600);await pause(30);send('pointermove',body,120,480);const atRelease=body.scrollTop;send('pointerup',body,120,480);await paint();
+  assert(body.scrollTop>atRelease&&card.dataset.sheetState==='full','Content release momentum was missing');send('pointerdown',body,120,480);send('pointerup',body,120,480);done.push('PASS · Expanded content has stoppable release momentum');
+  assert(getComputedStyle(body).touchAction.includes('pan-x')&&!getComputedStyle(body).touchAction.includes('pan-y'),'Browser vertical scrolling can steal sheet gestures');done.push('PASS · Nested scrolling uses the sheet gesture policy');
+  result.textContent=done.join('\n');result.dataset.status='passed';
+ }catch(error){result.textContent=done.join('\n')+'\nFAIL · '+error.message;result.dataset.status='failed';}
+ finally{document.querySelector('#run').disabled=false;}
+};
+layout.showPlace();
+</script>
