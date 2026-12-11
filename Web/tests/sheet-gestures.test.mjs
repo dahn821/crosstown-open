@@ -61,6 +61,13 @@ test('content has bounded release momentum and a new touch stops it immediately'
  s.finish(380);s.helper.cleanup();
 });
 
+test('ordinary text selection cannot steal a sheet drag, while a held text selection stays usable',()=>{
+ const s=setup();let cleared=false;s.doc.getSelection=()=>({isCollapsed:false,removeAllRanges(){cleared=true;}});
+ s.send('pointerdown');assert(s.move(250).defaultPrevented);assert.equal(s.height(),570);assert(cleared);s.finish(250);s.helper.cleanup();
+ const held=setup();held.doc.getSelection=()=>({isCollapsed:false});held.send('pointerdown');held.advance(500);
+ assert(!held.move(250).defaultPrevented);assert.equal(held.height(),320);held.helper.cleanup();
+});
+
 test('cancellation, a second finger, blur and cleanup restore the sheet instead of leaving it mid-drag',()=>{
  for(const interruption of ['cancel','second','blur','cleanup']){
   const s=setup();s.send('pointerdown');s.move(300);assert(s.styles.has('--drag-height'));

@@ -29,7 +29,7 @@ export function attachSheetGestures({card,isMobile,getPoints,getSnap,setSnap,now
     if(!isMobile()||event.button!==0)return;
     cancel();ignoreClickUntil=0;
     if(event.target.closest?.('input,select,textarea,[contenteditable="true"],[role="slider"]'))return;
-    drag={id:event.pointerId,x:event.clientX,y:event.clientY,lastY:event.clientY,lastAt:now(),
+    drag={id:event.pointerId,x:event.clientX,y:event.clientY,lastY:event.clientY,lastAt:now(),startedAt:now(),
       height:card.getBoundingClientRect().height,scroller:scrollContainer(event.target),moved:false,sheetMoved:false,velocity:0,scrollVelocity:0};
   }
   function move(event){
@@ -38,8 +38,9 @@ export function attachSheetGestures({card,isMobile,getPoints,getSnap,setSnap,now
     if(!current.moved){
       if(Math.max(Math.abs(dx),Math.abs(dy))<8)return;
       if(Math.abs(dx)>Math.abs(dy)*1.1){ignoreClickUntil=now()+450;drag=undefined;return;}
-      if(doc.getSelection?.()?.isCollapsed===false){drag=undefined;return;}
+      if(now()-current.startedAt>450&&doc.getSelection?.()?.isCollapsed===false){drag=undefined;return;}
       current.moved=true;card.dataset.dragging='true';
+      doc.getSelection?.()?.removeAllRanges?.();
       try{card.setPointerCapture?.(current.id);}catch{}
     }
     prevent(event);
@@ -94,6 +95,7 @@ export function attachSheetGestures({card,isMobile,getPoints,getSnap,setSnap,now
   listen(doc,'pointermove',move);listen(doc,'pointerup',end);
   listen(doc,'pointercancel',event=>{if(drag?.id===event.pointerId)cancel();});
   listen(card,'click',click);listen(card,'contextmenu',cancel);
+  listen(card,'dragstart',event=>{if(drag)event.preventDefault();});
   listen(view,'blur',blur);listen(view,'resize',cancel);listen(doc,'visibilitychange',visibility);
   const observer=view.MutationObserver?new view.MutationObserver(cancel):null;
   observer?.observe(card,{attributes:true,attributeFilter:['data-content']});
